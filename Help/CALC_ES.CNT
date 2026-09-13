@@ -2,30 +2,30 @@
 :Base CALC_ES.HLP
 1 Primeros pasos
 2 Ayuda OpenCalc=welcome
-2 Inicio r·pido=quick_start
+2 Inicio r√°pido=quick_start
 2 Resumen de la interfaz=interface_overview
-3 Modo Est·ndar=standard_mode
-3 Modo CientÌfico=scientific_mode
+3 Modo Est√°ndar=standard_mode
+3 Modo Cient√≠fico=scientific_mode
 3 Pantalla e indicadores de estado=display_status
-1 C·lculos est·ndar
-2 Introducir n˙meros=entering_numbers
+1 C√°lculos est√°ndar
+2 Introducir n√∫meros=entering_numbers
 2 Back, CE, C y +/-=editing_entry
-2 Operadores aritmÈticos y evaluaciÛn=arithmetic
+2 Operadores aritm√©ticos y evaluaci√≥n=arithmetic
 2 Porcentaje=percent
-2 RaÌz cuadrada y recÌproco=sqrt_recip
+2 Ra√≠z cuadrada y rec√≠proco=sqrt_recip
 2 Memoria=memory
-1 C·lculos cientÌficos
+1 C√°lculos cient√≠ficos
 2 Hex, Dec, Oct y Bin=bases
-2 ¡ngulos y trigonometrÌa=angles_trig
+2 √Ångulos y trigonometr√≠a=angles_trig
 2 Inv e Hyp=inv_hyp
-2 Potencias, raÌces, factoriales y logaritmos=powers_logs
+2 Potencias, ra√≠ces, factoriales y logaritmos=powers_logs
 2 dms, F-E, Exp y PI=dms_fe_exp_pi
 2 Operaciones enteras y bit a bit=integer_logic
-2 ParÈntesis y precedencia=parentheses
-1 EstadÌstica
-2 Resumen estadÌstico=statistics_overview
-2 Cuadro de EstadÌstica=statistics_box
-1 Historial y ediciÛn
+2 Par√©ntesis y precedencia=parentheses
+1 Estad√≠stica
+2 Resumen estad√≠stico=statistics_overview
+2 Cuadro de Estad√≠stica=statistics_box
+1 Historial y edici√≥n
 2 Panel de Historial=history_pane
 2 Recuperar y borrar Historial=history_recall
 2 Deshacer y Rehacer=undo_redo
@@ -33,19 +33,60 @@
 1 Pegar expresiones
 2 Sintaxis al pegar=paste_syntax
 2 Funciones y constantes=paste_functions
-2 N˙meros, regiÛn y bases=paste_numbers
-2 Ejemplos de pegado y gr·fico=paste_examples
+2 N√∫meros, regi√≥n y bases=paste_numbers
+2 Ejemplos de pegado y gr√°fico=paste_examples
 1 Preferencias y Ayuda
 2 Idioma de la interfaz=language
 2 Separador decimal=decimal_separator
-2 Archivo de configuraciÛn=settings_file
+2 Archivo de configuraci√≥n=settings_file
 2 Atajos de teclado=keyboard
-2 Ayuda øQuÈ es esto?=context_help
+2 Ayuda ¬øQu√© es esto?=context_help
 2 Ayuda localizada y visor HLP=help_files
 1 Errores y referencia
 2 Mensajes de error de la Calculadora=errors
-2 SoluciÛn de problemas=troubleshooting
-2 Referencia de botones Est·ndar=standard_buttons
-2 Referencia de botones CientÌficos=scientific_buttons
-2 QuÈ persiste y quÈ no=state_lifetimes
+2 Soluci√≥n de problemas=troubleshooting
+2 Referencia de botones Est√°ndar=standard_buttons
+2 Referencia de botones Cient√≠ficos=scientific_buttons
+2 Qu√© persiste y qu√© no=state_lifetimes
 2 Notas importantes de comportamiento=behavior_notes
+
+1 Modo financiero
+2 Modo financiero=financial_mode
+2 0=hp_0
+2 1=hp_1
+2 2=hp_2
+2 3=hp_3
+2 4=hp_4
+2 5=hp_5
+2 6=hp_6
+2 7=hp_7
+2 8=hp_8
+2 9=hp_9
+2 N=hp_n
+2 I=hp_i
+2 PV=hp_pv
+2 PMT=hp_pmt
+2 FV=hp_fv
+2 CHS=hp_chs
+2 DIV=hp_div
+2 POW=hp_pow
+2 RECIP=hp_recip
+2 TOTAL=hp_total
+2 CHANGE=hp_change
+2 PERCENT=hp_percent
+2 EEX=hp_eex
+2 MUL=hp_mul
+2 RUN=hp_run
+2 STEP=hp_step
+2 ROLL=hp_roll
+2 SWAP=hp_swap
+2 CE=hp_clx
+2 ENTER=hp_enter
+2 SUB=hp_sub
+2 F=hp_f
+2 G=hp_g
+2 STO=hp_sto
+2 RCL=hp_rcl
+2 DOT=hp_dot
+2 SIGMA=hp_sigma
+2 ADD=hp_add

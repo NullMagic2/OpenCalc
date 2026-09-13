@@ -1,0 +1,221 @@
+{
+  "pictures": [
+    [
+      "Current keypad",
+      "Teclado atual",
+      "Teclado actual",
+      "Τρέχον πληκτρολόγιο"
+    ],
+    [
+      "f functions (dark amber)",
+      "Funções f (âmbar escuro)",
+      "Funciones f (ámbar oscuro)",
+      "Λειτουργίες f (σκούρο κεχριμπαρένιο)"
+    ],
+    [
+      "g functions (dark teal)",
+      "Funções g (azul-petróleo escuro)",
+      "Funciones g (verde azulado oscuro)",
+      "Λειτουργίες g (σκούρο γαλαζοπράσινο)"
+    ]
+  ],
+  "headers": [
+    [
+      "Key",
+      "Tecla",
+      "Tecla",
+      "Πλήκτρο"
+    ],
+    [
+      "What it does",
+      "O que faz",
+      "Qué hace",
+      "Λειτουργία"
+    ]
+  ],
+  "sections": [
+    {
+      "title": [
+        "Entry and editing",
+        "Entrada e edição",
+        "Entrada y edición",
+        "Εισαγωγή και διόρθωση"
+      ],
+      "rows": [
+        [
+          "Back",
+          [
+            "Deletes the last digit while entering a number. The keyboard Backspace key does the same. After a completed entry, it clears X.",
+            "Apaga o último dígito durante a entrada. A tecla Backspace faz o mesmo. Após concluir a entrada, limpa X.",
+            "Borra el último dígito durante la entrada. La tecla Retroceso hace lo mismo. Tras completar la entrada, borra X.",
+            "Διαγράφει το τελευταίο ψηφίο κατά την εισαγωγή. Το Backspace κάνει το ίδιο. Μετά την ολοκλήρωση της εισαγωγής, μηδενίζει το X."
+          ]
+        ],
+        [
+          "CE",
+          [
+            "Clears the displayed entry (X), keeping the other stack levels and financial registers.",
+            "Limpa a entrada exibida (X), preservando os outros níveis da pilha e os registradores financeiros.",
+            "Borra la entrada mostrada (X), conservando los demás niveles de la pila y los registros financieros.",
+            "Μηδενίζει την εμφανιζόμενη τιμή (X), διατηρώντας τα άλλα επίπεδα της στοίβας και τους οικονομικούς καταχωρητές."
+          ]
+        ],
+        [
+          "ENTER",
+          [
+            "Separates numbers in RPN. There is no equals key: 2 ENTER 3 + gives 5.",
+            "Separa números em RPN. Não há tecla de igual: 2 ENTER 3 + resulta em 5.",
+            "Separa números en RPN. No hay tecla de igual: 2 ENTER 3 + da 5.",
+            "Διαχωρίζει αριθμούς στην RPN. Δεν υπάρχει πλήκτρο ίσον: 2 ENTER 3 + δίνει 5."
+          ]
+        ],
+        [
+          "f / g",
+          [
+            "Changes button names to the selected functions. Choose the desired button next. f uses dark amber; g uses dark teal. Right-click a button for What's This?.",
+            "Muda os nomes dos botões para as funções selecionadas. Em seguida, escolha o botão desejado. f usa âmbar escuro; g usa azul-petróleo escuro. Clique com o botão direito para O que é isto?.",
+            "Cambia los nombres de los botones a las funciones seleccionadas. Elija después el botón deseado. f usa ámbar oscuro; g usa verde azulado oscuro. Haga clic derecho para ¿Qué es esto?.",
+            "Αλλάζει τις επιγραφές στις επιλεγμένες λειτουργίες. Επιλέξτε έπειτα το επιθυμητό πλήκτρο. f: σκούρο κεχριμπαρένιο, g: σκούρο γαλαζοπράσινο. Δεξί κλικ για Τι είναι αυτό;."
+          ]
+        ]
+      ]
+    },
+    {
+      "title": [
+        "Financial values",
+        "Valores financeiros",
+        "Valores financieros",
+        "Οικονομικές τιμές"
+      ],
+      "rows": [
+        [
+          "n",
+          [
+            "Number of payment periods. g 12x converts years to months.",
+            "Número de períodos de pagamento. g 12x converte anos em meses.",
+            "Número de períodos de pago. g 12x convierte años en meses.",
+            "Αριθμός περιόδων πληρωμής. g 12x μετατρέπει έτη σε μήνες."
+          ]
+        ],
+        [
+          "i",
+          [
+            "Interest percentage per period. g 12/ converts an annual percentage to a monthly percentage.",
+            "Porcentagem de juros por período. g 12/ converte a porcentagem anual em mensal.",
+            "Porcentaje de interés por período. g 12/ convierte el porcentaje anual en mensual.",
+            "Ποσοστό επιτοκίου ανά περίοδο. g 12/ μετατρέπει το ετήσιο ποσοστό σε μηνιαίο."
+          ]
+        ],
+        [
+          "PV",
+          [
+            "Present value: money borrowed or invested today.",
+            "Valor presente: dinheiro emprestado ou investido hoje.",
+            "Valor presente: dinero prestado o invertido hoy.",
+            "Παρούσα αξία: χρήματα δανεισμένα ή επενδυμένα σήμερα."
+          ]
+        ],
+        [
+          "PMT",
+          [
+            "Equal payment made or received each period.",
+            "Pagamento ou recebimento constante em cada período.",
+            "Pago o cobro constante en cada período.",
+            "Σταθερή πληρωμή ή είσπραξη ανά περίοδο."
+          ]
+        ],
+        [
+          "FV",
+          [
+            "Future balance after the last payment.",
+            "Saldo futuro após o último pagamento.",
+            "Saldo futuro después del último pago.",
+            "Μελλοντικό υπόλοιπο μετά την τελευταία πληρωμή."
+          ]
+        ],
+        [
+          "g BEG / END",
+          [
+            "Payments at the beginning or end of each period. Money paid is negative; money received is positive.",
+            "Pagamentos no início ou fim de cada período. Saídas de dinheiro são negativas; entradas são positivas.",
+            "Pagos al inicio o al final de cada período. Las salidas de dinero son negativas; las entradas son positivas.",
+            "Πληρωμές στην αρχή ή στο τέλος κάθε περιόδου. Οι εκροές χρημάτων είναι αρνητικές και οι εισροές θετικές."
+          ]
+        ]
+      ]
+    },
+    {
+      "title": [
+        "More functions and programs",
+        "Outras funções e programas",
+        "Otras funciones y programas",
+        "Πρόσθετες λειτουργίες και προγράμματα"
+      ],
+      "rows": [
+        [
+          "f AMORT / INT",
+          [
+            "Loan amortization and simple interest.",
+            "Amortização de empréstimos e juros simples.",
+            "Amortización de préstamos e interés simple.",
+            "Απόσβεση δανείου και απλός τόκος."
+          ]
+        ],
+        [
+          "f NPV / IRR",
+          [
+            "Net present value and internal rate of return. Enter cash flows with g CF0, CFj and Nj.",
+            "Valor presente líquido e taxa interna de retorno. Insira fluxos de caixa com g CF0, CFj e Nj.",
+            "Valor actual neto y tasa interna de retorno. Introduzca flujos de caja con g CF0, CFj y Nj.",
+            "Καθαρή παρούσα αξία και εσωτερικός βαθμός απόδοσης. Εισαγάγετε χρηματοροές με g CF0, CFj και Nj."
+          ]
+        ],
+        [
+          "f PRICE / YTM",
+          [
+            "Bond price and yield to maturity.",
+            "Preço de título e rendimento até o vencimento.",
+            "Precio de bono y rendimiento al vencimiento.",
+            "Τιμή ομολόγου και απόδοση έως τη λήξη."
+          ]
+        ],
+        [
+          "f SL / SOYD / DB",
+          [
+            "Straight-line, sum-of-years-digits and declining-balance depreciation.",
+            "Depreciação linear, pela soma dos dígitos dos anos e por saldo decrescente.",
+            "Depreciación lineal, por suma de dígitos de los años y por saldo decreciente.",
+            "Γραμμική απόσβεση, άθροισμα ψηφίων ετών και φθίνον υπόλοιπο."
+          ]
+        ],
+        [
+          "f FIX 0-9 / SCI",
+          [
+            "Choose decimal places or scientific display. These names appear on the number keys after f.",
+            "Escolha casas decimais ou exibição científica. Esses nomes aparecem nas teclas numéricas após f.",
+            "Elija decimales o presentación científica. Estos nombres aparecen en las teclas numéricas tras f.",
+            "Επιλέξτε δεκαδικά ψηφία ή επιστημονική γραφή. Οι επιγραφές εμφανίζονται στα αριθμητικά πλήκτρα μετά το f."
+          ]
+        ],
+        [
+          "f FIN / REG / PRGM",
+          [
+            "Clear financial registers, all registers, or the recorded program, respectively. Use CE to clear only the current entry.",
+            "Limpa os registradores financeiros, todos os registradores ou o programa gravado, respectivamente. Use CE para limpar apenas a entrada atual.",
+            "Borra los registros financieros, todos los registros o el programa grabado, respectivamente. Use CE para borrar solo la entrada actual.",
+            "Μηδενίζει οικονομικούς καταχωρητές, όλους τους καταχωρητές ή το καταγεγραμμένο πρόγραμμα αντίστοιχα. Το CE μηδενίζει μόνο την τρέχουσα τιμή."
+          ]
+        ],
+        [
+          "f P/R; R/S; SST",
+          [
+            "Record a program; run or stop it; execute one step. Example: f P/R, ENTER, 2, x, f P/R; then 7 R/S gives 14. Programs and registers are saved when OpenCalc closes.",
+            "Grava um programa; executa ou para; executa um passo. Exemplo: f P/R, ENTER, 2, x, f P/R; depois 7 R/S resulta em 14. Programas e registradores são salvos ao fechar o OpenCalc.",
+            "Graba un programa; ejecuta o detiene; ejecuta un paso. Ejemplo: f P/R, ENTER, 2, x, f P/R; después 7 R/S da 14. Los programas y registros se guardan al cerrar OpenCalc.",
+            "Καταγραφή προγράμματος, εκτέλεση ή διακοπή, εκτέλεση ενός βήματος. Παράδειγμα: f P/R, ENTER, 2, x, f P/R· έπειτα 7 R/S δίνει 14. Προγράμματα και καταχωρητές αποθηκεύονται όταν κλείνει το OpenCalc."
+          ]
+        ]
+      ]
+    }
+  ]
+}

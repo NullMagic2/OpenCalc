@@ -87,6 +87,7 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn financial_memory_path(&self)->PathBuf {self.storage_path.with_file_name("OpenCalc-financial.cfg")}
     pub fn load(system_decimal_separator: char) -> Self {
         let primary_path = storage_path();
 
@@ -260,11 +261,13 @@ fn mode_as_cfg(mode: Mode) -> &'static str {
     match mode {
         Mode::Standard => "standard",
         Mode::Scientific => "scientific",
+        Mode::Financial => "financial",
     }
 }
 
 fn parse_mode(value: &str) -> Option<Mode> {
     match value.trim().to_ascii_lowercase().as_str() {
+        "financial" | "fin" => Some(Mode::Financial),
         "standard" | "std" => Some(Mode::Standard),
         "scientific" | "sci" => Some(Mode::Scientific),
         _ => None,
@@ -618,5 +621,25 @@ mod tests {
             "opencalc-settings-{name}-{}-{nonce}",
             std::process::id()
         ))
+    }
+}
+
+#[cfg(test)]
+mod financial_language_persistence_tests {
+    use super::*;
+    #[test]
+    fn all_four_languages_and_financial_mode_survive_cfg_round_trip() {
+        for language in [Language::English, Language::Portuguese, Language::Spanish, Language::Greek] {
+            let mut settings = Settings::defaults('.', PathBuf::from("unused-test-config"));
+            settings.language = language;
+            settings.mode = Mode::Financial;
+            settings.decimal_separator = DecimalSeparator::Comma;
+            let text = settings.to_text();
+            let mut restored = Settings::defaults('.', PathBuf::from("unused-test-config"));
+            restored.apply_text(&text);
+            assert_eq!(restored.mode, Mode::Financial);
+            assert_eq!(restored.language, language);
+            assert_eq!(restored.decimal_separator, DecimalSeparator::Comma);
+        }
     }
 }

@@ -207,6 +207,20 @@ impl Shortcuts {
             ((!def.scientific || scientific) && keys.contains(key)).then_some(def.command))
     }
 
+    /// Financial uses the configured bindings for functions its engine supports,
+    /// including functions historically marked Scientific in the standard preset.
+    pub fn resolve_financial(&self, key: &KeyChord) -> Option<Command> {
+        self.bindings.iter().zip(DEFINITIONS).find_map(|(keys, def)| {
+            let supported = match def.command {
+                Command::Button(action) => crate::hp12c::action_sequence(action).is_some()
+                    || matches!(action, Action::Back | Action::Copy | Action::Paste | Action::Help | Action::About),
+                Command::Percent | Command::Square | Command::Undo | Command::Redo => true,
+                _ => false,
+            };
+            (supported && keys.contains(key)).then_some(def.command)
+        })
+    }
+
     pub fn to_config(&self) -> String {
         DEFINITIONS.iter().zip(self.texts()).map(|(def, keys)| format!("shortcut.{}={}\n", def.id, keys)).collect()
     }

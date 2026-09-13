@@ -112,3 +112,17 @@ mod tests {
 
 
 }
+
+#[cfg(test)]
+mod catalog_coverage_tests {
+    use super::*;
+    #[test]
+    fn every_shipped_context_help_key_has_all_four_languages() {
+        let catalog = TooltipCatalog::parse(include_str!("../calc.tooltip"));
+        for key in catalog.entries.keys().filter_map(|key| key.strip_prefix("en.")) {
+            for lang in [Language::English, Language::Portuguese, Language::Spanish, Language::Greek] {
+                assert!(catalog.get(lang,key).is_some(), "{}.{key}",lang.code());
+            }
+        }
+    }
+}

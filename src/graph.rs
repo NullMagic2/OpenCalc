@@ -133,15 +133,9 @@ impl GraphModel {
         Ok(())
     }
 
-    pub fn reset_view(&mut self) {
-        self.viewport.x_min = DEFAULT_X_MIN;
-        self.viewport.x_max = DEFAULT_X_MAX;
-        self.viewport.y_min = DEFAULT_Y_MIN;
-        self.viewport.y_max = DEFAULT_Y_MAX;
-        if self.compiled.is_some() {
-            let _ = self.auto_range_y();
-            self.refresh_roots();
-        }
+    /// Remove the expression, curve, roots, errors, and pan/zoom state.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 
     pub fn zoom(&mut self, wheel_rotation: i32, focus_x: f64, focus_y: f64) {
@@ -1278,5 +1272,56 @@ mod tests {
         let mut model = GraphModel::default();
         model.plot("1/x", context()).unwrap();
         assert!(matches!(model.root_result(), RootResult::None));
+    }
+}
+
+#[cfg(test)]
+mod clear_graph_tests {
+    use super::*;
+    #[test]
+    fn clear_removes_plot_roots_errors_and_viewport_changes() {
+        let mut graph=GraphModel::default();
+        for expression in ["x^2-4","("] {
+            let _=graph.plot(expression,EvalContext::default());
+            graph.zoom(240,0.2,0.8);
+            graph.clear();
+            assert!(!graph.has_plot()); assert!(graph.error().is_none());
+            assert!(graph.input.is_empty()); assert!(matches!(graph.root_result(),RootResult::NotPlotted));
+            let view=graph.viewport(); let default=Viewport::default();
+            assert_eq!((view.x_min,view.x_max,view.y_min,view.y_max),(default.x_min,default.x_max,default.y_min,default.y_max));
+        }
+        assert!(graph.plot("x",EvalContext::default()).is_ok());
+        assert!(graph.has_plot());
+    }
+}
+
+/// A buffered backend may retain its largest allocation after a window shrinks.
+/// Chart geometry must use the current visible canvas, not that allocation.
+pub fn canvas_drawing_area<B: DrawingBackend>(backend:B,width:i32,height:i32) -> DrawingArea<B,Shift> {
+    backend.into_drawing_area().shrink((0,0),(width.max(1),height.max(1)))
+}
+
+#[cfg(test)]
+mod resized_canvas_tests {
+    use super::*;
+    #[test]
+    fn graph_uses_visible_canvas_when_backing_buffer_is_larger() {
+        let mut graph=GraphModel::default();graph.plot("x^2-5*x+6",EvalContext::default()).unwrap();
+        let view=graph.viewport();
+        for (width,height) in [(760,550),(320,200),(640,400)] {
+            let mut buffer=vec![123u8;800*600*3];
+            {
+                let area=canvas_drawing_area(BitMapBackend::with_buffer(&mut buffer,(800,600)),width,height);
+                assert_eq!(area.dim_in_pixel(),(width as u32,height as u32));
+                graph.draw(&area,'.').unwrap();
+            }
+            assert!(buffer[..(width*3) as usize].iter().any(|&v|v!=123));
+            for y in 0..600 { for x in 0..800 {
+                if x>=width as usize || y>=height as usize {
+                    assert_eq!(&buffer[(y*800+x)*3..(y*800+x)*3+3],&[123,123,123],"drawing outside resized canvas");
+                }
+            }}
+            assert_eq!((graph.viewport().x_min,graph.viewport().y_max),(view.x_min,view.y_max));
+        }
     }
 }

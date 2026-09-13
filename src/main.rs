@@ -1,6 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod calc;
+mod finance;
+mod hp12c;
+mod flags;
 mod calculation_log;
 mod expr;
 mod errors;

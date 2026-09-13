@@ -373,6 +373,7 @@ unsafe extern "system" {
         id: usize,
         ref_data: usize,
     ) -> Bool;
+    fn GetWindowSubclass(hwnd:Hwnd, proc:SubclassProc, id:usize, ref_data:*mut usize)->Bool;
     fn RemoveWindowSubclass(hwnd: Hwnd, proc: SubclassProc, id: usize) -> Bool;
     fn DefSubclassProc(hwnd: Hwnd, message: Uint, wparam: usize, lparam: isize) -> isize;
 }
@@ -765,11 +766,15 @@ unsafe extern "system" fn keydown_translation_proc(
     _id: usize,
     _ref_data: usize,
 ) -> isize {
-    if message == 0x0087 && matches!(wparam, 13 | 27) {
-        // WM_GETDLGCODE: Enter/Escape are calculator shortcuts. Prevent
-        // dialog navigation from invoking the focused/default button before
-        // its KEY_DOWN handler gets a chance to resolve the configured key.
-        return DefSubclassProc(hwnd, message, wparam, lparam) | 0x0004;
+    if message == 0x0087 {
+        // WM_GETDLGCODE: receive WM_CHAR as well as WM_KEYDOWN. Otherwise
+        // IsDialogMessage can treat the queued character as an unmatched
+        // mnemonic and beep before wx can discard it for the handled key.
+        // Function and shortcut-editor textboxes do not install this hook.
+        let code = DefSubclassProc(hwnd, message, wparam, lparam) | 0x0080;
+        // Enter/Escape must also bypass default-button dialog navigation.
+        // Keep Tab, arrows, and all other native dialog flags unchanged.
+        return if matches!(wparam, 13 | 27) { code | 0x0004 } else { code };
     }
     if message == WM_KEYDOWN {
         return CURRENT_KEYDOWN.with(|current| {
@@ -1654,6 +1659,13 @@ unsafe extern "system" fn classic_button_proc(
             }
             0
         }
+        // Native BUTTON can draw black text synchronously on these messages,
+        // bypassing WM_PAINT. Schedule our painter after the native update.
+        0x000C | 0x000A | WM_SETFOCUS | WM_KILLFOCUS | BM_SETSTATE => {
+            let result = DefSubclassProc(hwnd, message, wparam, lparam);
+            InvalidateRect(hwnd, null_mut(), 0);
+            result
+        }
         WM_ERASEBKGND => 1,
         WM_TIMER if wparam == CLASSIC_BUTTON_KEY_TIMER_ID => {
             let _ = KillTimer(hwnd, CLASSIC_BUTTON_KEY_TIMER_ID);
@@ -1676,12 +1688,15 @@ pub fn install_classic_button_painter(hwnd: *mut c_void, red: u8, green: u8, blu
     }
     let colour = colour_ref(red, green, blue) as usize;
     unsafe {
+        let mut current=0;
+        if GetWindowSubclass(hwnd,Some(classic_button_proc),CLASSIC_BUTTON_SUBCLASS_ID,&mut current)!=0 && current==colour { return; }
         let _ = SetWindowSubclass(
             hwnd,
             Some(classic_button_proc),
             CLASSIC_BUTTON_SUBCLASS_ID,
             colour,
         );
+        InvalidateRect(hwnd, null_mut(), 0);
     }
 }
 
@@ -2033,6 +2048,14 @@ pub fn fit_calculator_surface(
 /// monitor nearest that window.  This runs after Calculator's DPI-aware
 /// client fitting, so centering uses the final native outer rectangle.
 pub fn center_window_on_work_area(hwnd: *mut c_void) -> bool {
+    center_window_on_work_area_axes(hwnd, false)
+}
+
+pub fn recenter_window_horizontally(hwnd: *mut c_void) -> bool {
+    center_window_on_work_area_axes(hwnd, true)
+}
+
+fn center_window_on_work_area_axes(hwnd: *mut c_void, horizontal_only: bool) -> bool {
     if hwnd.is_null() {
         return false;
     }
@@ -2061,7 +2084,7 @@ pub fn center_window_on_work_area(hwnd: *mut c_void) -> bool {
         let work_width = (info.work.right - info.work.left).max(1);
         let work_height = (info.work.bottom - info.work.top).max(1);
         let x = info.work.left + (work_width - width) / 2;
-        let y = info.work.top + (work_height - height) / 2;
+        let y = if horizontal_only { outer.top } else { info.work.top + (work_height - height) / 2 };
 
         SetWindowPos(
             hwnd,
@@ -2661,7 +2684,207 @@ mod backend_tests {
     use super::*;
 
     #[test]
+    fn horizontal_centering_preserves_top_and_size() {
+        unsafe {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let window = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0x80000000,
+                37, 91, 320, 240, null_mut(), null_mut(), null_mut(), null_mut());
+            assert!(!window.is_null());
+            for width in [320, 780, 1100, 320] {
+                assert_ne!(SetWindowPos(window, null_mut(), 37, 91, width, 240, SWP_NOZORDER | SWP_NOACTIVATE), 0);
+                assert!(recenter_window_horizontally(window));
+                let mut rect = Rect::default();
+                assert_ne!(GetWindowRect(window, &mut rect), 0);
+                let mut info = MonitorInfo { cb_size: std::mem::size_of::<MonitorInfo>() as Uint, ..MonitorInfo::default() };
+                assert_ne!(GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut info), 0);
+                assert_eq!(rect.left, info.work.left + (info.work.right - info.work.left - width) / 2);
+                assert_eq!(rect.top, 91);
+                assert_eq!((rect.right-rect.left, rect.bottom-rect.top), (width,240));
+            }
+            DestroyWindow(window);
+        }
+    }
+
+    #[test]
     fn viewer_error_names_windows_companion() {
         assert!(viewer_missing_message().contains("hlp-viewer.exe"));
+    }
+}
+
+const EXPRESSION_CLICK_AWAY_ID: usize = 0xCA1C_9510;
+#[derive(Clone, Copy)]
+struct ExpressionClickAway { frame: Hwnd, editor: Hwnd }
+
+unsafe extern "system" fn expression_click_away_proc(
+    hwnd: Hwnd, message: Uint, wparam: usize, lparam: isize, id: usize, data: usize,
+) -> isize {
+    let targets = &*(data as *const ExpressionClickAway);
+    if message == WM_LBUTTONDOWN && hwnd != targets.editor && GetFocus() == targets.editor {
+        // Before native press handling, so the clicked display/selector may
+        // take focus normally. Non-focusable controls leave it on the frame.
+        SetFocus(targets.frame);
+    }
+    if message == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(expression_click_away_proc), id);
+        drop(Box::from_raw(data as *mut ExpressionClickAway));
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+unsafe extern "system" fn install_expression_child(hwnd: Hwnd, data: isize) -> Bool {
+    let targets = *(data as *const ExpressionClickAway);
+    if hwnd != targets.editor {
+        let owned = Box::into_raw(Box::new(targets));
+        if SetWindowSubclass(hwnd, Some(expression_click_away_proc), EXPRESSION_CLICK_AWAY_ID, owned as usize) == 0 {
+            drop(Box::from_raw(owned));
+        }
+    }
+    1
+}
+
+/// Static labels and graph buttons do not reliably bubble wx mouse events.
+/// Install once, after the main calculator's children have been constructed.
+pub fn install_expression_click_away(frame: *mut c_void, editor: *mut c_void) {
+    if frame.is_null() || editor.is_null() { return; }
+    let targets = ExpressionClickAway { frame: frame as Hwnd, editor: editor as Hwnd };
+    unsafe {
+        install_expression_child(frame as Hwnd, &targets as *const _ as isize);
+        EnumChildWindows(frame as Hwnd, Some(install_expression_child), &targets as *const _ as isize);
+    }
+}
+
+#[cfg(test)]
+mod expression_focus_tests {
+    use super::*;
+    #[test]
+    fn native_click_away_releases_editor_without_stealing_other_focus() {
+        unsafe {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let edit: Vec<u16> = "EDIT\0".encode_utf16().collect();
+            let make = |class: &[u16], parent: Hwnd| CreateWindowExW(0, class.as_ptr(),
+                class.as_ptr(), if parent.is_null() { 0x80000000 } else { 0x40000000 },
+                0, 0, 80, 24, parent, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            let frame = make(&class, std::ptr::null_mut());
+            let editor = make(&edit, frame);
+            let panel = make(&class, frame);
+            let label = make(&class, panel);
+            let display = make(&edit, frame);
+            assert!(!frame.is_null() && !editor.is_null() && !panel.is_null() && !label.is_null() && !display.is_null());
+            install_expression_click_away(frame as _, editor as _);
+            for target in [panel, label, frame] {
+                SetFocus(editor);
+                assert_eq!(GetFocus(), editor);
+                SendMessageW(target, WM_LBUTTONDOWN, 1, 0);
+                assert_eq!(GetFocus(), frame, "outside press must release Function focus");
+            }
+            SetFocus(editor);
+            SendMessageW(editor, WM_LBUTTONDOWN, 1, 0);
+            assert_eq!(GetFocus(), editor, "editing must retain focus");
+            SetFocus(display);
+            SendMessageW(label, WM_LBUTTONDOWN, 1, 0);
+            assert_eq!(GetFocus(), display, "unrelated selection context must survive");
+            DestroyWindow(frame);
+        }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_character_tests {
+    use super::*;
+    thread_local! { static CHAR_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    unsafe extern "system" fn handled_character_proc(hwnd:Hwnd, message:Uint, wparam:usize, lparam:isize, _id:usize, _data:usize) -> isize {
+        if message == WM_CHAR {
+            CHAR_COUNT.with(|count| count.set(count.get()+1));
+            return 0; // Stand in for wx discarding a handled key's character.
+        }
+        DefSubclassProc(hwnd,message,wparam,lparam)
+    }
+
+    #[repr(C)]
+    struct NativeMessage {
+        hwnd: Hwnd, message: Uint, wparam: usize, lparam: isize,
+        time: u32, point: Point, private: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsDialogMessageW(dialog: Hwnd, message: *mut NativeMessage) -> Bool;
+    }
+
+    #[test]
+    fn calculator_characters_bypass_native_dialog_mnemonics() {
+        unsafe {
+            let make = |class: &str, parent: Hwnd| CreateWindowExW(0, wide(class).as_ptr(),
+                wide("").as_ptr(), if parent.is_null() { 0x80000000 } else { 0x40000000 },
+                0, 0, 80, 24, parent, null_mut(), null_mut(), null_mut());
+            let frame = make("STATIC", null_mut());
+            let panel = make("STATIC", frame);
+            let button = make("BUTTON", panel);
+            let display = make("EDIT", panel);
+            let function = make("EDIT", panel);
+            assert!([frame,panel,button,display,function].iter().all(|h| !h.is_null()));
+            let editor_code = SendMessageW(function, 0x0087, 0, 0);
+            for target in [button,display,frame,panel] {
+                let original = SendMessageW(target, 0x0087, 0, 0);
+                SetWindowSubclass(target, Some(handled_character_proc), 0xCA1C_95FF, 0);
+                install_keydown_translation(target as _);
+                let code = SendMessageW(target, 0x0087, 0, 0);
+                assert_ne!(code & 0x0080, 0, "calculator target must request characters before dialog preprocessing");
+                assert_eq!(code & !0x0080, original & !0x0080, "preserve native selection and navigation flags");
+                for key in [13,27] { assert_ne!(SendMessageW(target, 0x0087, key, 0) & 4, 0); }
+                SetFocus(target); assert_eq!(GetFocus(), target);
+                // Printable shortcuts, Backspace, Enter, and Ctrl+C's character
+                // must reach wx, which suppresses characters for handled keys.
+                for character in [b'7' as usize, b'+' as usize, 8, 13, 3] {
+                    let mut message = NativeMessage { hwnd:target, message:WM_CHAR,
+                        wparam:character, lparam:1, time:0, point:Point::default(), private:0 };
+                    CHAR_COUNT.with(|count| count.set(0));
+                    if target == frame || IsDialogMessageW(frame, &mut message) == 0 {
+                        SendMessageW(target, WM_CHAR, character, 1);
+                    }
+                    assert_eq!(CHAR_COUNT.with(|count| count.get()), 1,
+                        "character {character} must reach the handler, not dialog mnemonic processing");
+                }
+            }
+            assert_eq!(SendMessageW(function, 0x0087, 0, 0), editor_code);
+            SendMessageW(function, WM_CHAR, b'x' as usize, 1);
+            assert_eq!(GetWindowTextLengthW(function), 1, "Function remains editable");
+            DestroyWindow(frame);
+        }
+    }
+}
+
+
+#[path="windows_menu_flags.rs"]
+mod menu_flags;
+pub use menu_flags::install_language_flags;
+
+#[cfg(test)]
+mod button_repaint_tests {
+    use super::*;
+    #[link(name="user32")]
+    unsafe extern "system" {
+        fn GetUpdateRect(hwnd:Hwnd, rect:*mut Rect, erase:Bool)->Bool;
+        fn ValidateRect(hwnd:Hwnd, rect:*const Rect)->Bool;
+    }
+    #[test]
+    fn native_button_updates_schedule_classic_color_repaint() {
+        unsafe {
+            let button=CreateWindowExW(0,wide("BUTTON").as_ptr(),wide("ON").as_ptr(),0x90000000,-10000,-10000,80,32,null_mut(),null_mut(),null_mut(),null_mut());
+            assert!(!button.is_null());
+            install_classic_button_painter(button,255,0,0);
+            let label=wide("ON");
+            for (message,wparam,lparam) in [(0x000C,0,label.as_ptr() as isize),(BM_SETSTATE,1,0),(BM_SETSTATE,0,0),(WM_SETFOCUS,0,0),(WM_KILLFOCUS,0,0)] {
+                ValidateRect(button,null_mut());
+                SendMessageW(button,message,wparam,lparam);
+                assert_ne!(GetUpdateRect(button,null_mut(),0),0,"native message {message:x} must schedule classic repaint");
+            }
+            ValidateRect(button,null_mut());
+            install_classic_button_painter(button,0,80,96);
+            assert_ne!(GetUpdateRect(button,null_mut(),0),0,"a layer color update must repaint even when its label is unchanged");
+            ValidateRect(button,null_mut());
+            install_classic_button_painter(button,0,80,96);
+            assert_eq!(GetUpdateRect(button,null_mut(),0),0,"unchanged colors must not invalidate the keypad");
+            DestroyWindow(button);
+        }
     }
 }

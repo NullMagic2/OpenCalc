@@ -25,7 +25,6 @@ use gtk::gdk;
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
-use plotters::drawing::IntoDrawingArea;
 use plotters_cairo::CairoBackend;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -103,6 +102,7 @@ box.classic-menu-bar {
 }
 
 menubutton.classic-menu-button > button,
+menubutton.classic-submenu > button,
 button.classic-menu-item {
     background: transparent;
     background-image: none;
@@ -116,7 +116,9 @@ button.classic-menu-item {
 
 menubutton.classic-menu-button > button:hover,
 menubutton.classic-menu-button > button:checked,
-button.classic-menu-item:hover {
+button.classic-menu-item:hover,
+menubutton.classic-submenu > button:hover,
+menubutton.classic-submenu > button:checked {
     background: #000080;
     color: #ffffff;
 }
@@ -151,6 +153,9 @@ button.tone-blue { color: #0000ff; }
 button.tone-navy { color: #000080; }
 button.tone-magenta { color: #800080; }
 button.tone-maroon { color: #800000; }
+button.tone-amber { color: #996000; }
+button.tone-teal { color: #005060; }
+.financial-keypad { background-color: #efefef; }
 button.classic-button:disabled { color: #808080; }
 
 frame.classic-field,
@@ -312,6 +317,12 @@ struct MenuHandles {
     help_label: gtk::Label,
     edit_popover: gtk::Popover,
     view_popover: gtk::Popover,
+    separator_button: gtk::MenuButton,
+    separator_label: gtk::Label,
+    separator_popover: gtk::Popover,
+    language_button: gtk::MenuButton,
+    language_label: gtk::Label,
+    language_popover: gtk::Popover,
     help_popover: gtk::Popover,
     undo: gtk::Button,
     redo: gtk::Button,
@@ -319,6 +330,7 @@ struct MenuHandles {
     paste: gtk::Button,
     standard: gtk::Button,
     scientific: gtk::Button,
+    financial: gtk::Button,
     graph: gtk::Button,
     history: gtk::Button,
     period: gtk::Button,
@@ -326,6 +338,7 @@ struct MenuHandles {
     english: gtk::Button,
     portuguese: gtk::Button,
     spanish: gtk::Button,
+    greek: gtk::Button,
     help_topics: gtk::Button,
     about: gtk::Button,
 }
@@ -368,6 +381,7 @@ struct HistoryPanel {
 }
 
 struct StatsBox {
+    buttons: [gtk::Button; 4],
     window: gtk::Window,
     list: gtk::ListBox,
     count: gtk::Label,
@@ -381,6 +395,10 @@ struct Ui {
     history_separator: gtk::Separator,
     calculator_host: gtk::Box,
     standard_panel: gtk::Fixed,
+    financial_panel: gtk::Fixed,
+    financial_buttons: Vec<(gtk::Button, crate::hp12c::Key)>,
+    financial_display: gtk::Label,
+    financial_status: gtk::Label,
     scientific_panel: gtk::Fixed,
     standard_display: gtk::Label,
     scientific_display: gtk::Label,
@@ -409,17 +427,18 @@ pub fn run() -> Result<(), String> {
         .application_id("io.github.opencalc.OpenCalc")
         .build();
 
-    app.connect_activate(|app| build_application(app));
+    app.connect_activate(|app| { build_application(app); });
     let _ = app.run();
     Ok(())
 }
 
-fn build_application(app: &gtk::Application) {
+fn build_application(app: &gtk::Application) -> Rc<Ui> {
     configure_font_rendering();
     install_classic_theme();
 
     let mut calculator = Calculator::default();
     let settings = Settings::load(calculator.decimal_separator());
+        if let Ok(memory)=crate::hp12c::Hp12c::load(&settings.financial_memory_path()){calculator.hp12c=memory;}
     calculator.set_decimal_separator(settings.decimal_separator.as_char());
     calculator.set_mode(settings.mode);
     let strings = Strings::new(settings.language);
@@ -481,6 +500,8 @@ fn build_application(app: &gtk::Application) {
         (history_panel.clear_button.clone().upcast(), "history_clear"),
     ]);
 
+    let (financial_panel, financial_buttons, financial_display, financial_status) = build_financial_panel(&calculator_host, strings);
+    for (button,key) in &financial_buttons { tooltip_targets.push((button.clone().upcast(), key.help_key())); }
     let ui = Rc::new(Ui {
         window,
         root,
@@ -489,6 +510,7 @@ fn build_application(app: &gtk::Application) {
         history_separator,
         calculator_host,
         standard_panel: calculator_panels.standard,
+        financial_panel, financial_buttons, financial_display, financial_status,
         scientific_panel: calculator_panels.scientific,
         standard_display: calculator_panels.standard_display,
         scientific_display: calculator_panels.scientific_display,
@@ -512,12 +534,15 @@ fn build_application(app: &gtk::Application) {
         stats_box: RefCell::new(None),
     });
 
-    ui.window.connect_close_request(|window| {
+    let memory_ui=Rc::downgrade(&ui);
+    ui.window.connect_close_request(move |window| {
+        if let Some(ui)=memory_ui.upgrade(){let _=ui.calc.borrow().hp12c.save(&ui.settings.borrow().financial_memory_path());}
         window.destroy();
         glib::Propagation::Stop
     });
 
     bind_action_buttons(&ui);
+    bind_financial(&ui);
     bind_selectors(&ui);
     bind_menu(&ui);
     bind_keyboard(&ui, &ui.window);
@@ -542,6 +567,7 @@ fn build_application(app: &gtk::Application) {
     glib::idle_add_local_once(move || {
         root.grab_focus();
     });
+    ui
 }
 
 fn install_startup_centering(window: &gtk::ApplicationWindow) {
@@ -556,11 +582,11 @@ fn install_startup_centering(window: &gtk::ApplicationWindow) {
         // Run after the map cycle so the final client-decorated size can be
         // queried before positioning it on X11. Wayland owns positioning.
         let window = window.clone();
-        glib::idle_add_local_once(move || center_mapped_x11_window(&window));
+        glib::idle_add_local_once(move || center_mapped_x11_window(&window, false));
     });
 }
 
-fn center_mapped_x11_window(window: &gtk::ApplicationWindow) {
+fn center_mapped_x11_window(window: &gtk::ApplicationWindow, horizontal_only: bool) {
     let Some(surface) = window.surface() else {
         return;
     };
@@ -617,7 +643,11 @@ fn center_mapped_x11_window(window: &gtk::ApplicationWindow) {
 
     let x = monitor_x + (monitor_width - frame_width).max(0) / 2;
     let y = monitor_y + (monitor_height - frame_height).max(0) / 2;
-    let values = ConfigureWindowAux::new().x(x).y(y);
+    let values = if horizontal_only {
+        ConfigureWindowAux::new().x(x)
+    } else {
+        ConfigureWindowAux::new().x(x).y(y)
+    };
 
     let Ok(cookie) = connection.configure_window(frame, &values) else {
         return;
@@ -688,6 +718,7 @@ fn build_menu_bar(strings: Strings) -> (gtk::Box, MenuHandles) {
     let view_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let standard = menu_item("");
     let scientific = menu_item("");
+    let financial = menu_item("");
     let graph = menu_item("");
     let history = menu_item("");
     let period = menu_item("");
@@ -695,18 +726,29 @@ fn build_menu_bar(strings: Strings) -> (gtk::Box, MenuHandles) {
     let english = menu_item("");
     let portuguese = menu_item("");
     let spanish = menu_item("");
-    view_box.append(&standard);
+    let greek = menu_item("");
     view_box.append(&scientific);
+    view_box.append(&standard);
+    view_box.append(&financial);
     view_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     view_box.append(&graph);
     view_box.append(&history);
     view_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    view_box.append(&period);
-    view_box.append(&comma);
-    view_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    view_box.append(&english);
-    view_box.append(&portuguese);
-    view_box.append(&spanish);
+    let (separator_button,separator_label,separator_popover)=submenu_button(strings.decimal_separator_menu());
+    let separator_box=gtk::Box::new(gtk::Orientation::Vertical,0);
+    separator_box.append(&period); separator_box.append(&comma);
+    separator_popover.set_child(Some(&separator_box));
+    let (language_button,language_label,language_popover)=submenu_button(strings.language_menu());
+    let language_box=gtk::Box::new(gtk::Orientation::Vertical,0);
+    for button in [&english,&portuguese,&spanish,&greek] { language_box.append(button); }
+    language_popover.set_child(Some(&language_box));
+    view_box.append(&separator_button);
+    view_box.append(&language_button);
+    bind_submenu_navigation(&[separator_button.clone(),language_button.clone()]);
+    {
+        let separator=separator_popover.clone(); let language=language_popover.clone();
+        view_popover.connect_closed(move |_| { separator.popdown(); language.popdown(); });
+    }
     view_popover.set_child(Some(&view_box));
     view_button.set_popover(Some(&view_popover));
 
@@ -741,6 +783,8 @@ fn build_menu_bar(strings: Strings) -> (gtk::Box, MenuHandles) {
             help_label,
             edit_popover,
             view_popover,
+            separator_button, separator_label, separator_popover,
+            language_button, language_label, language_popover,
             help_popover,
             undo,
             redo,
@@ -748,6 +792,7 @@ fn build_menu_bar(strings: Strings) -> (gtk::Box, MenuHandles) {
             paste,
             standard,
             scientific,
+            financial,
             graph,
             history,
             period,
@@ -755,6 +800,7 @@ fn build_menu_bar(strings: Strings) -> (gtk::Box, MenuHandles) {
             english,
             portuguese,
             spanish,
+            greek,
             help_topics,
             about,
         },
@@ -813,6 +859,7 @@ fn panel_separator() -> gtk::Separator {
 fn menu_item(label: &str) -> gtk::Button {
     let button = gtk::Button::with_label(label);
     button.add_css_class("classic-menu-item");
+    if let Some(label)=button.child().and_then(|child| child.downcast::<gtk::Label>().ok()) { label.set_xalign(0.0); }
     button.set_halign(gtk::Align::Fill);
     button
 }
@@ -1065,9 +1112,9 @@ fn build_graph_panel(strings: Strings) -> GraphPanel {
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, dp(6));
     actions.set_halign(gtk::Align::End);
-    let reset_button = gtk::Button::with_label(strings.graph_reset_view());
+    let reset_button = gtk::Button::with_label(strings.graph_clear());
     reset_button.add_css_class("classic-button");
-    reset_button.set_sensitive(false);
+    reset_button.set_sensitive(true);
     reset_button.set_size_request(dp(92), dp(24));
     let export_button = gtk::Button::with_label(strings.graph_export());
     export_button.add_css_class("classic-button");
@@ -1239,6 +1286,7 @@ fn bind_selectors(ui: &Rc<Ui>) {
 }
 
 fn bind_menu(ui: &Rc<Ui>) {
+    connect_menu_item(&ui.menus.greek, &ui.menus.view_popover, { let ui = Rc::clone(ui); move || set_language(&ui, Language::Greek) });
     connect_menu_item(&ui.menus.shortcuts, &ui.menus.options_popover, {
         let ui = Rc::clone(ui);
         move || show_shortcuts(&ui)
@@ -1330,6 +1378,9 @@ fn bind_keyboard<W: IsA<gtk::Widget>>(ui: &Rc<Ui>, widget: &W) {
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     let ui = Rc::clone(ui);
     controller.connect_key_pressed(move |_, key, _, state| {
+        // While a menu is open, navigation and activation belong to the menu.
+        if [&ui.menus.edit_popover,&ui.menus.view_popover,&ui.menus.options_popover,&ui.menus.help_popover]
+            .iter().any(|popover|popover.is_visible()) { return glib::Propagation::Proceed; }
         if state.contains(gdk::ModifierType::CONTROL_MASK)
             && key.to_unicode().is_some_and(|ch| ch.eq_ignore_ascii_case(&'a'))
             && select_all_focused_display(&ui)
@@ -1360,7 +1411,7 @@ fn select_all_focused_display(ui: &Ui) -> bool {
     let Some(focus) = gtk::prelude::RootExt::focus(&ui.window) else {
         return false;
     };
-    for display in [&ui.standard_display, &ui.scientific_display] {
+    for display in [&ui.standard_display, &ui.scientific_display, &ui.financial_display] {
         let widget: gtk::Widget = display.clone().upcast();
         if focus == widget || focus.is_ancestor(&widget) {
             display.select_region(0, -1);
@@ -1433,13 +1484,13 @@ fn show_shortcuts(ui: &Rc<Ui>) {
     let action_label = gtk::Label::new(Some(strings.shortcut_action()));
     action_label.set_xalign(0.0);
     assignment.append(&action_label);
-    let labels: Vec<_> = DEFINITIONS.iter().map(|def| def.label).collect();
+    let labels: Vec<_> = DEFINITIONS.iter().map(|def| strings.shortcut_label(def)).collect();
     let choice = gtk::DropDown::from_strings(&labels);
     assignment.append(&choice);
 
     let draft = Rc::new(RefCell::new(ui.settings.borrow().shortcuts.texts()));
     let recording = Rc::new(Cell::new(false));
-    let capture = gtk::Button::with_label(&format!("{} {}", strings.press_key_for(), DEFINITIONS[0].label));
+    let capture = gtk::Button::with_label(&format!("{} {}", strings.press_key_for(), strings.shortcut_label(&DEFINITIONS[0])));
     assignment.append(&capture);
     let shortcut_status = gtk::Label::new(None);
     shortcut_status.set_xalign(0.0);
@@ -1537,7 +1588,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
                 return glib::Propagation::Proceed;
             }
             if state.contains(gdk::ModifierType::ALT_MASK) {
-                shortcut_status.set_label("Alt shortcuts are reserved for menu navigation.");
+                shortcut_status.set_label(strings.extra_message("Alt shortcuts are reserved for menu navigation.").unwrap());
                 return glib::Propagation::Stop;
             }
             if let Some(chord) = linux_key(key, state) {
@@ -1574,7 +1625,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
         let entry = entry.clone();
         choice.connect_selected_notify(move |choice| {
             let index = choice.selected() as usize;
-            capture.set_label(&format!("{} {}", strings.press_key_for(), DEFINITIONS[index].label));
+            capture.set_label(&format!("{} {}", strings.press_key_for(), strings.shortcut_label(&DEFINITIONS[index])));
             let text = draft.borrow()[index].clone();
             entry.set_text(&text);
             default_label.set_label(&format!("{}: {}", strings.shortcut_default(), DEFINITIONS[index].defaults));
@@ -1589,7 +1640,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
             *draft.borrow_mut() = Shortcuts::default().texts();
             let text = draft.borrow()[choice.selected() as usize].clone();
             entry.set_text(&text);
-            shortcut_status.set_label("Defaults restored in this dialog. Save to apply them.");
+            shortcut_status.set_label(strings.extra_message("Defaults restored in this dialog. Save to apply them.").unwrap());
         });
     }
     {
@@ -1606,10 +1657,10 @@ fn show_shortcuts(ui: &Rc<Ui>) {
                     *draft.borrow_mut() = shortcuts.texts();
                     let text = draft.borrow()[choice.selected() as usize].clone();
                     entry.set_text(&text);
-                    preset_status.set_label("Preset loaded. Save to apply it to OpenCalc.");
+                    preset_status.set_label(strings.extra_message("Preset loaded. Save to apply it to OpenCalc.").unwrap());
                     error_label.set_label("");
                 }
-                Err(error) => error_label.set_label(&error),
+                Err(error) => error_label.set_label(&strings.diagnostic(&error)),
             }
         });
     }
@@ -1622,7 +1673,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
             let shortcuts = match Shortcuts::from_texts(&draft.borrow()) {
                 Ok(shortcuts) => shortcuts,
                 Err(error) => {
-                    error_label.set_label(&error);
+                    error_label.set_label(&strings.diagnostic(&error));
                     return;
                 }
             };
@@ -1630,10 +1681,10 @@ fn show_shortcuts(ui: &Rc<Ui>) {
             match save_preset(&name, &shortcuts) {
                 Ok(path) => {
                     refresh_linux_preset_combo(&preset_name, &name);
-                    preset_status.set_label(&format!("Preset saved: {}", path.display()));
+                    preset_status.set_label(&format!("{}: {}", strings.extra_message("Preset saved").unwrap(), path.display()));
                     error_label.set_label("");
                 }
-                Err(error) => error_label.set_label(&error),
+                Err(error) => error_label.set_label(&strings.diagnostic(&error)),
             }
         });
     }
@@ -1645,7 +1696,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
         delete_preset_button.connect_clicked(move |_| {
             let name = linux_preset_combo_text(&preset_name);
             if name.trim().is_empty() {
-                error_label.set_label("Choose a preset to delete.");
+                error_label.set_label(strings.extra_message("Choose a preset to delete.").unwrap());
                 return;
             }
 
@@ -1668,10 +1719,10 @@ fn show_shortcuts(ui: &Rc<Ui>) {
                 match delete_preset(&name) {
                     Ok(()) => {
                         refresh_linux_preset_combo(&preset_name, "");
-                        preset_status.set_label("Preset deleted.");
+                        preset_status.set_label(strings.extra_message("Preset deleted.").unwrap());
                         error_label.set_label("");
                     }
-                    Err(error) => error_label.set_label(&error),
+                    Err(error) => error_label.set_label(&strings.diagnostic(&error)),
                 }
             });
         });
@@ -1683,7 +1734,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
         refresh_presets_button.connect_clicked(move |_| {
             let current = linux_preset_combo_text(&preset_name);
             refresh_linux_preset_combo(&preset_name, &current);
-            preset_status.set_label("Preset list refreshed.");
+            preset_status.set_label(strings.extra_message("Preset list refreshed.").unwrap());
             error_label.set_label("");
         });
     }
@@ -1694,7 +1745,7 @@ fn show_shortcuts(ui: &Rc<Ui>) {
             let shortcuts = match Shortcuts::from_texts(&draft.borrow()) {
                 Ok(shortcuts) => shortcuts,
                 Err(error) => {
-                    error_label.set_label(&error);
+                    error_label.set_label(&strings.diagnostic(&error));
                     return;
                 }
             };
@@ -1725,8 +1776,13 @@ fn linux_key(key: gdk::Key, state: gdk::ModifierType) -> Option<KeyChord> {
 fn handle_key(ui: &Rc<Ui>, key: gdk::Key, state: gdk::ModifierType) -> bool {
     if state.contains(gdk::ModifierType::ALT_MASK) { return false; }
     let Some(chord) = linux_key(key, state) else { return false; };
+    if !state.contains(gdk::ModifierType::CONTROL_MASK) && ui.calc.borrow().mode == Mode::Financial {
+        if let Some(k)=key.to_unicode().and_then(crate::hp12c::letter_key){mutate_calculator(ui,|c|c.hp_key(k));refresh(ui);return true}
+    }
     let scientific = ui.calc.borrow().mode == Mode::Scientific;
-    let command = ui.settings.borrow().shortcuts.resolve(&chord, scientific);
+    let command = if ui.calc.borrow().mode == Mode::Financial {
+            ui.settings.borrow().shortcuts.resolve_financial(&chord)
+        } else { ui.settings.borrow().shortcuts.resolve(&chord, scientific) };
     let Some(command) = command else { return false; };
     // In Standard mode F2-F8 are selector accelerators routed through Decimal
     // by CALC.EXE. Do not let them alter hidden Scientific selector state.
@@ -1805,7 +1861,11 @@ fn bind_graph(ui: &Rc<Ui>) {
         let button = ui.graph_panel.reset_button.clone();
         let ui = Rc::clone(ui);
         button.connect_clicked(move |_| {
-            ui.graph_panel.model.borrow_mut().reset_view();
+            ui.graph_panel.model.borrow_mut().clear();
+            ui.graph_panel.expression.set_text("");
+            *ui.graph_panel.drag_initial.borrow_mut() = None;
+            ui.graph_panel.export_button.set_sensitive(false);
+            ui.root.grab_focus();
             refresh_graph_root_label(&ui);
             ui.graph_panel.canvas.queue_draw();
         });
@@ -1824,7 +1884,7 @@ fn bind_graph(ui: &Rc<Ui>) {
             let Ok(backend) = CairoBackend::new(context, (width.max(1) as u32, height.max(1) as u32)) else {
                 return;
             };
-            let area = backend.into_drawing_area();
+            let area = crate::graph::canvas_drawing_area(backend,width,height);
             let separator = ui.settings.borrow().decimal_separator.as_char();
             let _ = model.borrow().draw(&area, separator);
         });
@@ -2009,21 +2069,23 @@ fn bind_context_help(ui: &Rc<Ui>) {
 }
 
 fn bind_outside_entry_focus(ui: &Rc<Ui>) {
-    // Remove focus from the Function entry after a completed primary click
-    // elsewhere in the client area without claiming the pointer sequence.
+    // Release Function focus on an outside press, before a child button or
+    // graph drag claims the sequence. Let the clicked widget take normal focus.
     let click = gtk::GestureClick::new();
     click.set_button(1);
     click.set_exclusive(false);
-    click.set_propagation_phase(gtk::PropagationPhase::Bubble);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
     let content = ui.content.clone();
     let entry: gtk::Widget = ui.graph_panel.expression.clone().upcast();
     let window = ui.window.clone();
-    click.connect_released(move |_, _, x, y| {
+    click.connect_pressed(move |_, _, x, y| {
         let target = content.pick(x, y, gtk::PickFlags::DEFAULT);
         let inside_entry = target
             .as_ref()
             .is_some_and(|target| target == &entry || target.is_ancestor(&entry));
-        if !inside_entry {
+        let editing = gtk::prelude::RootExt::focus(&window)
+            .is_some_and(|focus| focus == entry || focus.is_ancestor(&entry));
+        if editing && !inside_entry {
             gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
         }
     });
@@ -2062,6 +2124,11 @@ fn strings_for(ui: &Ui) -> Strings {
 }
 
 fn perform(ui: &Rc<Ui>, action: Action) {
+    if ui.calc.borrow().mode == Mode::Financial && (crate::hp12c::action_sequence(action).is_some() || action == Action::Back) {
+        mutate_calculator(ui, |calc| {calc.hp_action(action);});
+        refresh(ui);
+        return;
+    }
     // Error display is modal for calculator commands. C and CE recover;
     // Copy/Help/About remain ordinary application UI commands.
     if ui.calc.borrow().error.is_some()
@@ -2085,11 +2152,7 @@ fn perform(ui: &Rc<Ui>, action: Action) {
             clipboard.read_text_async(None::<&gio::Cancellable>, move |result| {
                 if let Ok(Some(text)) = result {
                     let text = text.to_string();
-                    let expression = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    mutate_calculator(&ui, |calc| calc.paste_expression(&text));
-                    if !expression.is_empty() {
-                        append_calculation_history(&ui, expression);
-                    }
+                    paste_calculator_text(&ui, &text);
                     refresh(&ui);
                 }
             });
@@ -2101,6 +2164,11 @@ fn perform(ui: &Rc<Ui>, action: Action) {
             return;
         }
         Action::Help => {
+            if ui.settings.borrow().language == Language::Greek || ui.calc.borrow().mode == Mode::Financial {
+                let strings = strings_for(ui);
+                if platform::launch_help(ui.settings.borrow().language).is_err() {show_message(&ui.window, strings.help_title(), strings.financial_guide());}
+                return;
+            }
             let language = ui.settings.borrow().language;
             if let Err(error) = platform::launch_help(language) {
                 let strings = strings_for(ui);
@@ -2202,8 +2270,9 @@ fn undo(ui: &Rc<Ui>) {
     if let Some(mut state) = previous {
         state.set_decimal_separator(ui.settings.borrow().decimal_separator.as_char());
         let mode = state.mode;
+        let mode_changed=ui.calc.borrow().mode!=mode;
         *ui.calc.borrow_mut() = state;
-        sync_surface(ui, mode);
+        if mode_changed {sync_surface(ui, mode);}
         refresh(ui);
     }
     refresh_history_menu(ui);
@@ -2215,8 +2284,9 @@ fn redo(ui: &Rc<Ui>) {
     if let Some(mut state) = next {
         state.set_decimal_separator(ui.settings.borrow().decimal_separator.as_char());
         let mode = state.mode;
+        let mode_changed=ui.calc.borrow().mode!=mode;
         *ui.calc.borrow_mut() = state;
-        sync_surface(ui, mode);
+        if mode_changed {sync_surface(ui, mode);}
         refresh(ui);
     }
     refresh_history_menu(ui);
@@ -2229,7 +2299,7 @@ fn refresh_history_menu(ui: &Ui) {
 }
 
 fn set_mode(ui: &Rc<Ui>, mode: Mode) {
-    if mode == Mode::Standard {
+    if mode != Mode::Scientific {
         let existing = ui.stats_box.borrow_mut().take();
         if let Some(stats) = existing {
             stats.window.close();
@@ -2248,6 +2318,7 @@ fn set_mode(ui: &Rc<Ui>, mode: Mode) {
 }
 
 fn set_graph_visible(ui: &Rc<Ui>, visible: bool) {
+    if !visible && graph_entry_has_focus(ui) { ui.root.grab_focus(); }
     if ui.settings.borrow().graph_visible == visible {
         return;
     }
@@ -2314,13 +2385,19 @@ fn persist_settings(ui: &Ui) {
 
 fn sync_surface(ui: &Ui, mode: Mode) {
     let scientific = mode == Mode::Scientific;
-    ui.standard_panel.set_visible(!scientific);
+    let visibility_changed = ui.financial_panel.is_visible() != (mode == Mode::Financial)
+        || ui.scientific_panel.is_visible() != scientific
+        || ui.graph_panel.panel.is_visible() != ui.settings.borrow().graph_visible
+        || ui.history_panel.panel.is_visible() != ui.settings.borrow().history_visible;
+    ui.financial_panel.set_visible(mode == Mode::Financial);
+    ui.standard_panel.set_visible(mode == Mode::Standard);
     ui.scientific_panel.set_visible(scientific);
     let (calc_width, height) = if scientific {
         (SCI_W, SCI_H)
     } else {
-        (STD_W, STD_H)
+        if mode == Mode::Financial {(dp(crate::hp12c::WIDTH),dp(crate::hp12c::HEIGHT))}else{(STD_W,STD_H)}
     };
+    ui.standard_panel.set_size_request(STD_W, STD_H);
     ui.calculator_host.set_size_request(calc_width, height);
     ui.graph_panel.panel.set_size_request(GRAPH_W, height);
     ui.history_panel.panel.set_size_request(HISTORY_W, height);
@@ -2346,6 +2423,15 @@ fn sync_surface(ui: &Ui, mode: Mode) {
     ui.window.set_default_size(width, window_height);
     ui.window.set_resizable(false);
     ui.window.queue_resize();
+    if visibility_changed {apply_menu_state(ui);}
+    if visibility_changed && ui.window.is_mapped() {
+        // Position after GTK has allocated the new panel sizes.
+        ui.window.add_tick_callback(|window, _| {
+            let window = window.clone();
+            glib::idle_add_local_once(move || center_mapped_x11_window(&window, true));
+            glib::ControlFlow::Break
+        });
+    }
 }
 
 fn apply_language(ui: &Ui) {
@@ -2353,6 +2439,8 @@ fn apply_language(ui: &Ui) {
     ui.window.set_title(Some(strings.calculator_title()));
     ui.menus.edit_label.set_label(&menu_text(strings.edit_menu()));
     ui.menus.view_label.set_label(&menu_text(strings.view_menu()));
+    ui.menus.separator_label.set_label(&menu_text(strings.decimal_separator_menu()));
+    ui.menus.language_label.set_label(&menu_text(strings.language_menu()));
     ui.menus.options_label.set_label(&menu_text(strings.options_menu()));
     ui.menus.shortcuts.set_label(strings.shortcuts_title());
     ui.menus.help_label.set_label(&menu_text(strings.help_menu()));
@@ -2374,7 +2462,7 @@ fn apply_language(ui: &Ui) {
     ui.graph_panel.plot_button.set_label(strings.graph_plot());
     ui.graph_panel
         .reset_button
-        .set_label(strings.graph_reset_view());
+        .set_label(strings.graph_clear());
     ui.graph_panel
         .export_button
         .set_label(strings.graph_export());
@@ -2400,6 +2488,7 @@ fn apply_menu_state(ui: &Ui) {
         calc.mode == Mode::Scientific,
         strings.scientific(),
     ));
+    ui.menus.financial.set_label(&radio_menu_label(calc.mode == Mode::Financial, strings.financial()));
     ui.menus.graph.set_label(&check_menu_label(
         settings.graph_visible,
         strings.graph(),
@@ -2408,26 +2497,12 @@ fn apply_menu_state(ui: &Ui) {
         settings.history_visible,
         strings.history(),
     ));
-    ui.menus.period.set_label(&radio_menu_label(
-        settings.decimal_separator == DecimalSeparator::Period,
-        strings.period_separator(),
-    ));
-    ui.menus.comma.set_label(&radio_menu_label(
-        settings.decimal_separator == DecimalSeparator::Comma,
-        strings.comma_separator(),
-    ));
-    ui.menus.english.set_label(&radio_menu_label(
-        settings.language == Language::English,
-        Language::English.autonym(),
-    ));
-    ui.menus.portuguese.set_label(&radio_menu_label(
-        settings.language == Language::Portuguese,
-        Language::Portuguese.autonym(),
-    ));
-    ui.menus.spanish.set_label(&radio_menu_label(
-        settings.language == Language::Spanish,
-        Language::Spanish.autonym(),
-    ));
+    set_preference_choice(&ui.menus.period,settings.decimal_separator == DecimalSeparator::Period,strings.period_separator());
+    set_preference_choice(&ui.menus.comma,settings.decimal_separator == DecimalSeparator::Comma,strings.comma_separator());
+    set_language_button(&ui.menus.english, Language::English, settings.language == Language::English);
+    set_language_button(&ui.menus.portuguese, Language::Portuguese, settings.language == Language::Portuguese);
+    set_language_button(&ui.menus.greek, Language::Greek, settings.language == Language::Greek);
+    set_language_button(&ui.menus.spanish, Language::Spanish, settings.language == Language::Spanish);
 }
 
 fn radio_menu_label(active: bool, text: &str) -> String {
@@ -2439,25 +2514,28 @@ fn check_menu_label(active: bool, text: &str) -> String {
 }
 
 fn refresh(ui: &Ui) {
+    if ui.calc.borrow().mode==Mode::Financial {refresh_financial(ui);refresh_history_menu(ui);return;}
     let calc = ui.calc.borrow();
     let strings = strings_for(ui);
     let display = strings
         .runtime_message(&calc.display)
         .unwrap_or(calc.display.as_str());
-    ui.standard_display.set_label(display);
-    ui.scientific_display.set_label(display);
+    for (button, action) in &ui.action_buttons { if *action == Action::Back { let label=strings.extra_message("Back").unwrap();if button.label().as_deref()!=Some(label) {button.set_label(label);} } }
+    let control=if calc.mode==Mode::Standard {&ui.standard_display}else{&ui.scientific_display};
+    if control.text()!=display {control.set_label(display);}
     let memory = if calc.memory_set { "M" } else { "" };
-    ui.standard_memory.set_label(memory);
-    ui.scientific_memory.set_label(memory);
+    let indicator=if calc.mode==Mode::Standard {&ui.standard_memory}else{&ui.scientific_memory};
+    if indicator.text()!=memory {indicator.set_label(memory);}
+    if calc.mode==Mode::Standard {drop(calc);refresh_history_menu(ui);return;}
     let parens = if calc.paren_depth() == 0 {
         String::new()
     } else {
         format!("(={}", calc.paren_depth())
     };
-    ui.scientific_parens.set_label(&parens);
+    if ui.scientific_parens.text()!=parens {ui.scientific_parens.set_label(&parens);}
 
-    ui.inv.set_active(calc.inv);
-    ui.hyp.set_active(calc.hyp);
+    if ui.inv.is_active()!=calc.inv {ui.inv.set_active(calc.inv);}
+    if ui.hyp.is_active()!=calc.hyp {ui.hyp.set_active(calc.hyp);}
     let base_index = match calc.base {
         Base::Hex => 0,
         Base::Dec => 1,
@@ -2465,7 +2543,7 @@ fn refresh(ui: &Ui) {
         Base::Bin => 3,
     };
     for (index, radio) in ui.base_radios.iter().enumerate() {
-        radio.set_active(index == base_index);
+        if radio.is_active()!=(index==base_index) {radio.set_active(index==base_index);}
     }
     let (secondary_labels, secondary_index) = if calc.base == Base::Dec {
         (
@@ -2487,13 +2565,13 @@ fn refresh(ui: &Ui) {
         )
     };
     for (index, radio) in ui.angle_radios.iter().enumerate() {
-        radio.set_label(Some(secondary_labels[index]));
-        radio.set_active(index == secondary_index);
+        if radio.label().as_deref()!=Some(secondary_labels[index]) {radio.set_label(Some(secondary_labels[index]));}
+        if radio.is_active()!=(index==secondary_index) {radio.set_active(index==secondary_index);}
     }
     drop(calc);
     refresh_stats(ui);
     refresh_history_menu(ui);
-    apply_menu_state(ui);
+
 }
 
 fn clean_history_number(calc: &Calculator, text: &str) -> String {
@@ -2564,7 +2642,7 @@ fn unary_history_expression(calc: &Calculator, name: &'static str) -> Option<Str
 fn history_expression_before_action(calc: &Calculator, action: Action) -> Option<String> {
     match action {
         Action::Eq => match calc.mode {
-            Mode::Standard => calc.pending_standard_history_parts().map(|(op, lhs, rhs)| {
+            Mode::Standard | Mode::Financial => calc.pending_standard_history_parts().map(|(op, lhs, rhs)| {
                 format!(
                     "{} {} {}",
                     clean_history_number(calc, &lhs),
@@ -2581,7 +2659,7 @@ fn history_expression_before_action(calc: &Calculator, action: Action) -> Option
             }),
         },
         Action::Bin(_) | Action::KeyboardStar
-            if calc.mode == Mode::Standard && calc.is_entering_value() =>
+            if calc.mode != Mode::Scientific && calc.is_entering_value() =>
         {
             calc.pending_standard_history_parts().map(|(op, lhs, rhs)| {
                 format!(
@@ -2651,7 +2729,7 @@ fn plot_graph(ui: &Ui) {
         .borrow_mut()
         .plot(&expression, context)
         .is_ok();
-    ui.graph_panel.reset_button.set_sensitive(succeeded);
+    ui.graph_panel.reset_button.set_sensitive(true);
     ui.graph_panel.export_button.set_sensitive(succeeded);
     refresh_graph_root_label(ui);
     ui.graph_panel.canvas.queue_draw();
@@ -2903,6 +2981,7 @@ fn build_stats_box(ui: &Rc<Ui>) -> StatsBox {
     }
 
     StatsBox {
+        buttons: [ret, load, clear_datum, clear_all],
         window,
         list,
         count,
@@ -2924,10 +3003,15 @@ fn refresh_stats(ui: &Ui) {
     let Some(stats) = stats_guard.as_ref() else {
         return;
     };
-    while let Some(child) = stats.list.first_child() {
-        stats.list.remove(&child);
-    }
+    let strings = strings_for(ui);
+    for (button,label) in stats.buttons.iter().zip(strings.statistics_buttons()) {if button.label().as_deref()!=Some(label) {button.set_label(label);} }
     let calc = ui.calc.borrow();
+    let values=calc.stats.iter().map(|v|calc.format_decimal_value(*v)).collect::<Vec<_>>();
+    let unchanged=stats.list.row_at_index(values.len() as i32).is_none() && values.iter().enumerate().all(|(i,value)|
+        stats.list.row_at_index(i as i32).and_then(|row|row.child()).and_then(|c|c.downcast::<gtk::Label>().ok()).is_some_and(|label|label.text()==*value));
+    let count=values.len().to_string();if stats.count.text()!=count {stats.count.set_label(&count);}
+    if unchanged {return;}
+    while let Some(child)=stats.list.first_child() {stats.list.remove(&child);}
     for value in &calc.stats {
         let row = gtk::ListBoxRow::new();
         let label = gtk::Label::new(Some(&calc.format_decimal_value(*value)));
@@ -3201,4 +3285,118 @@ fn digit_label(ch: char) -> &'static str {
         'F' => "F",
         _ => "",
     }
+}
+
+fn build_financial_panel(parent:&gtk::Box,_strings:Strings)->(gtk::Fixed,Vec<(gtk::Button,crate::hp12c::Key)>,gtk::Label,gtk::Label) {
+    let panel=gtk::Fixed::new();panel.add_css_class("calc-surface");panel.add_css_class("financial-keypad");panel.set_size_request(dp(crate::hp12c::WIDTH),dp(crate::hp12c::HEIGHT));parent.append(&panel);
+    let display=make_display(&panel,12,10,crate::hp12c::WIDTH-24,"0.00");
+    let status=gtk::Label::new(None);status.set_xalign(0.);fixed_put(&panel,&status,12,44,430,16);
+    let [x,y,w,h]=crate::hp12c::EMPTY_KEY_RECT;
+    make_indicator(&panel,x,y,w,h);
+    let mut buttons=Vec::new();
+    for key in crate::hp12c::KEYS {
+        let[x,y,w,h]=key.rect();let(main,_,_)=key.labels();let button=gtk::Button::with_label(main);
+        button.add_css_class("classic-button");button.add_css_class(&format!("tone-{}",key.tone(0)));button.set_focusable(false);
+        fixed_put(&panel,&button,x,y,w,h);
+        buttons.push((button,key));
+    }
+    panel.set_visible(false);(panel,buttons,display,status)
+}
+fn bind_financial(ui:&Rc<Ui>) {
+    for(button,key)in &ui.financial_buttons {let ui=Rc::clone(ui);let key=*key;button.connect_clicked(move |_|{mutate_calculator(&ui,|calc|calc.hp_key(key));refresh(&ui);ui.root.grab_focus();});}
+    connect_menu_item(&ui.menus.financial,&ui.menus.view_popover,{let ui=Rc::clone(ui);move||set_mode(&ui,Mode::Financial)});
+    let weak=Rc::downgrade(ui);
+    glib::timeout_add_local(std::time::Duration::from_millis(50),move||{let Some(ui)=weak.upgrade()else{return glib::ControlFlow::Break};if ui.calc.borrow().hp12c.running{let mut calc=ui.calc.borrow_mut();calc.hp12c.step_program();calc.refresh_hp();drop(calc);refresh(&ui);}glib::ControlFlow::Continue});
+}
+fn refresh_financial(ui:&Ui) {
+    let calc=ui.calc.borrow();let strings=strings_for(ui);
+    let display=if let Some(e)=calc.hp12c.error {strings.hp_error(e).to_string()}else{calc.hp12c.display(calc.decimal_separator())};
+    if ui.financial_display.text()!=display {ui.financial_display.set_label(&display);}
+    let status=calc.hp12c.status();if ui.financial_status.text()!=status {ui.financial_status.set_label(&status);}
+    for(button,key)in &ui.financial_buttons {
+        let tone=format!("tone-{}",key.tone(calc.hp12c.shift));
+        if !button.has_css_class(&tone) {
+            for old in ["blue","red","navy","maroon","amber","teal"] {button.remove_css_class(&format!("tone-{old}"));}
+            button.add_css_class(&tone);
+        }
+        let label=strings.hp_key_label(*key,calc.hp12c.shift,calc.decimal_separator());
+        if button.label().as_deref()!=Some(label) {button.set_label(label);}
+    }
+}
+
+fn set_language_button(button: &gtk::Button, language: Language, selected: bool) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let bytes = glib::Bytes::from_owned(crate::flags::rgba(language));
+    let texture = gdk::MemoryTexture::new(crate::flags::WIDTH as i32, crate::flags::HEIGHT as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, crate::flags::WIDTH as usize * 4);
+    let image = gtk::Image::from_paintable(Some(&texture));
+    image.set_pixel_size(16);
+    let marker=gtk::Label::new(Some(if selected {"●"} else {""}));
+    marker.set_size_request(16,-1); row.append(&marker);
+    row.append(&image);
+    row.append(&gtk::Label::new(Some(language.autonym())));
+    button.set_child(Some(&row));
+}
+
+#[cfg(test)]
+#[path="linux_tests.rs"]
+mod integration_tests;
+
+// A rejected paste must not create an error/history entry or clear redo.
+fn paste_calculator_text(ui: &Ui, text: &str) {
+    let mut accepted = false;
+    mutate_calculator(ui, |calc| { accepted = calc.paste_expression(text); });
+    if accepted {
+        append_calculation_history(ui, text.split_whitespace().collect::<Vec<_>>().join(" "));
+    } else {
+        ui.window.error_bell();
+    }
+}
+
+fn submenu_button(text: &str) -> (gtk::MenuButton,gtk::Label,gtk::Popover) {
+    let button=gtk::MenuButton::builder().direction(gtk::ArrowType::Right).always_show_arrow(false).build();
+    button.add_css_class("classic-submenu"); button.set_halign(gtk::Align::Fill);
+    let label=gtk::Label::new(Some(&menu_text(text))); label.set_xalign(0.0); label.set_hexpand(true);
+    // Reserve the same selection gutter used by the other View items.
+    label.set_margin_start(22);
+    let row=gtk::Box::new(gtk::Orientation::Horizontal,8);row.set_hexpand(true);
+    row.append(&label);row.append(&gtk::Label::new(Some("▶")));
+    button.set_child(Some(&row));
+    if let Some(content)=button.first_child().and_then(|inner|inner.first_child()) {
+        content.set_halign(gtk::Align::Fill);content.set_hexpand(true);
+    }
+    let popover=classic_menu_popover();popover.set_position(gtk::PositionType::Right);popover.set_offset(0,0);
+    button.set_popover(Some(&popover));
+    (button,label,popover)
+}
+
+fn bind_submenu_navigation(buttons: &[gtk::MenuButton]) {
+    for target in buttons {
+        let button=target.clone(); let peers=buttons.to_vec();
+        let motion=gtk::EventControllerMotion::new();
+        motion.connect_enter(move |_,_,_| {
+            for peer in &peers {if peer!=&button {peer.popdown();}}
+            button.popup();
+        }); target.add_controller(motion);
+        let button=target.clone();
+        let keys=gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_,key,_,_| {
+            if key==gdk::Key::Right {button.popup();glib::Propagation::Stop}
+            else {glib::Propagation::Proceed}
+        });target.add_controller(keys);
+        if let Some(popover)=target.popover() {
+            let button=target.clone();let keys=gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |_,key,_,_| {
+                if key==gdk::Key::Left {button.popdown();button.grab_focus();glib::Propagation::Stop}
+                else {glib::Propagation::Proceed}
+            });popover.add_controller(keys);
+        }
+    }
+}
+
+fn set_preference_choice(button:&gtk::Button,active:bool,text:&str) {
+    let row=gtk::Box::new(gtk::Orientation::Horizontal,6);
+    let marker=gtk::Label::new(Some(if active {"●"} else {""}));marker.set_size_request(16,-1);
+    let label=gtk::Label::new(Some(&menu_text(text)));label.set_xalign(0.0);
+    row.append(&marker);row.append(&label);button.set_child(Some(&row));
 }

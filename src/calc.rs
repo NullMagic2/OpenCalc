@@ -3,7 +3,7 @@ use crate::expr::{eval_expression, AngleMode, EvalContext};
 use crate::locale::NumericLocale;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode { Standard, Scientific }
+pub enum Mode { Standard, Scientific, Financial }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Base { Hex=16, Dec=10, Oct=8, Bin=2 }
@@ -34,6 +34,8 @@ pub enum BinaryOp { Add, Sub, Mul, Div, Mod, Pow, Root, And, Or, Xor, Lsh, Rsh }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Calculator {
     pub mode: Mode,
+    pub finance: crate::finance::Finance,
+    pub hp12c: crate::hp12c::Hp12c,
     pub angle: AngleMode,
     pub base: Base,
     pub word_size: WordSize,
@@ -95,6 +97,8 @@ impl Default for Calculator {
     fn default() -> Self {
         let number_locale = NumericLocale::system();
         Self {
+            finance: crate::finance::Finance::default(),
+            hp12c: crate::hp12c::Hp12c::default(),
             mode: Mode::Standard, angle: AngleMode::Degrees, base: Base::Dec, word_size: WordSize::Dword,
             inv: false, hyp: false, memory: 0.0, memory_set: false,
             display: zero_display(Base::Dec, number_locale), error: None, accumulator: 0.0,
@@ -106,6 +110,7 @@ impl Default for Calculator {
 
 impl Calculator {
     pub fn clear_all(&mut self) {
+        self.finance.operation = crate::finance::Operation::Store;
         self.display = zero_display(self.base, self.number_locale); self.error = None; self.accumulator = 0.0;
         self.pending = None; self.repeat_binary = None; self.entering = false; self.decimal_entered = false; self.scientific_expr.clear(); self.paren_frames.clear();
         self.non_decimal_value = if self.base == Base::Dec { None } else { Some(0.0) };
@@ -281,7 +286,7 @@ impl Calculator {
         self.expression_entry_override = None;
 
         let waiting_for_operand = !self.entering && match self.mode {
-            Mode::Standard => self.pending.is_some(),
+            Mode::Standard | Mode::Financial => self.pending.is_some(),
             Mode::Scientific => trailing_scientific_binary_operator(&self.scientific_expr).is_some()
                 || (self.scientific_expr.is_empty() && !self.paren_frames.is_empty()),
         };
@@ -333,7 +338,7 @@ impl Calculator {
         };
         self.repeat_binary = None;
         match self.mode {
-            Mode::Standard => {
+            Mode::Standard | Mode::Financial => {
                 let cur = self.value().unwrap_or(0.0);
                 if self.entering {
                     if let Some(prev) = self.pending.take() {
@@ -377,7 +382,7 @@ impl Calculator {
             return;
         }
         match self.mode {
-            Mode::Standard if !self.entering && self.pending == Some(BinaryOp::Mul) => {
+            Mode::Standard | Mode::Financial if !self.entering && self.pending == Some(BinaryOp::Mul) => {
                 self.pending = Some(BinaryOp::Pow);
             }
             Mode::Scientific if !self.entering && self.scientific_expr.ends_with('*') => {
@@ -393,7 +398,7 @@ impl Calculator {
         self.replace_on_next_digit = false;
         self.entry_negative = false;
         match self.mode {
-            Mode::Standard => {
+            Mode::Standard | Mode::Financial => {
                 let operation = if let Some(op) = self.pending.take() {
                     let rhs = self.value().unwrap_or(0.0);
                     self.repeat_binary = Some((op, rhs));
@@ -435,6 +440,14 @@ impl Calculator {
                                 self.set_value(v);
                             }
                             Err(e) => self.fail(&e),
+                        }
+                    }
+                    // Commit a standalone exponent entry before finishing '='.
+                    // Otherwise Exp remains active and cannot start on the result.
+                    if self.exponent_entry.is_some() {
+                        match self.value() {
+                            Ok(value) => { self.accumulator = value; self.set_value(value); }
+                            Err(error) => self.fail(&error),
                         }
                     }
                     self.entering = false;
@@ -670,10 +683,22 @@ impl Calculator {
         }
     }
 
-    pub fn paste_expression(&mut self, text: &str) {
-        if self.error.is_some() { return; }
-        self.repeat_binary = None;
-        self.evaluate_paste(text);
+    /// Reject unusable clipboard input without changing display, registers,
+    /// pending operations, or error state. The UI supplies audible feedback.
+    pub fn paste_expression(&mut self, text: &str) -> bool {
+        if self.mode == Mode::Financial {
+            if self.hp12c.error.is_some() || text.trim().is_empty(){return false}
+            let Ok(v)=eval_expression(text,self.eval_context())else{return false};
+            if !v.is_finite() || v.abs()>=1e100{return false}
+            self.hp12c.input_value(v);self.refresh_hp();return true
+        }
+        if self.error.is_some() || text.trim().is_empty() { return false; }
+        let mut candidate = self.clone();
+        candidate.repeat_binary = None;
+        candidate.evaluate_paste(text);
+        if candidate.error.is_some() { return false; }
+        *self = candidate;
+        true
     }
 
     fn evaluate_scientific_expression(&mut self, text: &str) {
@@ -750,6 +775,50 @@ impl Calculator {
         }
     }
 
+
+    pub fn hp_key(&mut self, key: crate::hp12c::Key) {
+        self.hp12c.press(key);
+        self.refresh_hp();
+    }
+    pub fn refresh_hp(&mut self) {
+        self.display = self.hp12c.display(self.decimal_separator());
+        self.error = None;
+    }
+    pub fn hp_action(&mut self, action: crate::shortcuts::Action) -> bool {
+        if self.mode != Mode::Financial {return false}
+        if action == crate::shortcuts::Action::Back {self.hp_key(crate::hp12c::Key::Back);return true}
+        if let Some(keys)=crate::hp12c::action_sequence(action) {if self.hp12c.error.take().is_some(){self.refresh_hp();return true}for key in keys {self.hp_key(key);}return true}
+        false
+    }
+
+    pub fn financial_key(&mut self, key: crate::finance::Key) {
+        use crate::finance::{Finance, Key, Operation};
+        if self.mode != Mode::Financial { return; }
+        if key == Key::Clear { self.finance = Finance::default(); self.clear_all(); return; }
+        if self.error.is_some() { return; }
+        match key {
+            Key::Compute => self.finance.operation = Operation::Compute,
+            Key::Recall => self.finance.operation = Operation::Recall,
+            Key::BeginEnd => self.finance.begin = !self.finance.begin,
+            Key::Clear => unreachable!(),
+            Key::Register(register) => {
+                let operation = self.finance.operation;
+                self.finance.operation = Operation::Store;
+                let result = match operation {
+                    Operation::Store => self.value().map_err(|_| "Invalid financial input: N must be positive; I% must exceed -100.")
+                        .and_then(|value| self.finance.store(register, value).map(|()| value)),
+                    Operation::Recall => Ok(self.finance.get(register)),
+                    Operation::Compute => self.finance.solve(register).and_then(|value|
+                        self.finance.store(register, value).map(|()| value)),
+                };
+                match result {
+                    Ok(value) => { self.recall_history_value(value); self.finish_numeric_entry(); }
+                    Err(error) => self.fail(error),
+                }
+            }
+        }
+    }
+
     pub fn set_mode(&mut self, mode: Mode) {
         if self.mode == mode { return; }
 
@@ -757,6 +826,9 @@ impl Calculator {
         // the currently displayed numeric value, while discarding an unfinished
         // mode-specific expression/operator chain.
         let current = self.value().ok();
+        let was_empty = self.entry_buffer_empty;
+        self.finance.operation = crate::finance::Operation::Store;
+        self.hp12c.running = false;
         self.mode = mode;
         self.pending = None;
         self.repeat_binary = None;
@@ -771,7 +843,7 @@ impl Calculator {
 
         // Standard Calculator has no radix selector. CALC.EXE explicitly
         // dispatches Decimal while entering Standard mode.
-        if mode == Mode::Standard {
+        if mode != Mode::Scientific {
             self.base = Base::Dec;
         }
 
@@ -779,7 +851,9 @@ impl Calculator {
             self.accumulator = value;
             self.try_set_value(value);
             self.entering = false;
+            self.entry_buffer_empty = was_empty;
         }
+        if mode == Mode::Financial {self.refresh_hp();}
     }
     pub(crate) fn paren_depth(&self) -> usize { self.paren_frames.len() }
     pub fn set_base(&mut self, base: Base) {
@@ -787,7 +861,7 @@ impl Calculator {
         // Standard mode is always Decimal. This also makes the invariant robust
         // against non-UI callers; F2-F8 are separately intercepted so they do
         // not alter hidden Scientific angle/word-size state either.
-        if self.mode == Mode::Standard && base != Base::Dec { return; }
+        if self.mode != Mode::Scientific && base != Base::Dec { return; }
         self.repeat_binary = None;
         let mut v = self.value().unwrap_or(0.0);
         // CALC.EXE commits the newly selected radix before converting the
@@ -994,6 +1068,7 @@ impl Calculator {
     }
 
     pub fn value(&self) -> Result<f64, String> {
+        if self.mode == Mode::Financial {return if self.hp12c.error.is_some() {Err("Calculator is in error state.".into())}else{Ok(self.hp12c.x())}}
         if self.error.is_some() { return Err("Calculator is in error state.".into()); }
         if let Some(state) = &self.exponent_entry {
             let mantissa = state.mantissa.parse::<f64>().map_err(|_| "Invalid number".to_string())?;
@@ -1048,6 +1123,7 @@ impl Calculator {
     /// preferences.  The state matches the useful post-Equals state: pressing
     /// a binary operator next uses the recalled number as its left operand.
     pub fn recall_history_value(&mut self, v: f64) {
+        if self.mode == Mode::Financial {self.hp12c.input_value(v);self.refresh_hp();return}
         self.error = None;
         self.accumulator = v;
         self.pending = None;
@@ -1092,7 +1168,7 @@ impl Calculator {
     /// to populate the optional calculation-history panel; arithmetic remains
     /// entirely inside Calculator.
     pub(crate) fn pending_standard_history_parts(&self) -> Option<(BinaryOp, String, String)> {
-        if self.mode != Mode::Standard || self.error.is_some() {
+        if self.mode == Mode::Scientific || self.error.is_some() {
             return None;
         }
         let (op, rhs) = if let Some(op) = self.pending {
@@ -1526,11 +1602,18 @@ fn qualify_bare_based_numbers(expression: &str, base: Base) -> String {
 
 #[cfg(test)]
 mod locale_tests {
+    fn test_calculator() -> super::Calculator {
+        let mut calc = super::Calculator::default();
+        calc.set_decimal_separator('.');
+        calc.clear_all();
+        calc
+    }
+
     use super::*;
 
     #[test]
     fn comma_locale_uses_comma_in_display_but_period_in_arithmetic() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.number_locale = NumericLocale::new(',', Some('.'));
         calc.clear_all();
         assert_eq!(calc.display, "0,");
@@ -1543,7 +1626,7 @@ mod locale_tests {
 
     #[test]
     fn explicit_decimal_survives_the_classic_trailing_separator_display() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.number_locale = NumericLocale::new(',', Some('.'));
         calc.clear_all();
         calc.digit('3');
@@ -1560,7 +1643,7 @@ mod locale_tests {
 
     #[test]
     fn explicit_period_survives_the_classic_trailing_separator_display() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.number_locale = NumericLocale::new('.', Some(','));
         calc.clear_all();
         calc.digit('3');
@@ -1578,7 +1661,7 @@ mod locale_tests {
 
     #[test]
     fn pasted_period_or_comma_is_accepted_under_comma_locale() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.number_locale = NumericLocale::new(',', Some('.'));
         calc.paste_expression("1.5 + 2");
         assert_eq!(calc.display, "3,5");
@@ -1588,7 +1671,7 @@ mod locale_tests {
 
     #[test]
     fn scientific_selector_model_state_changes_are_effective() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         calc.set_base(Base::Hex);
@@ -1617,7 +1700,7 @@ mod locale_tests {
 
     #[test]
     fn changing_decimal_separator_preserves_current_value_and_entry_state() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.number_locale = NumericLocale::new('.', Some(','));
         calc.clear_all();
         calc.digit('1');
@@ -1636,7 +1719,7 @@ mod locale_tests {
 
     #[test]
     fn win95_unary_errors_use_the_original_categories() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
 
         calc.set_value(-1.0);
         calc.unary("sqrt");
@@ -1670,7 +1753,7 @@ mod locale_tests {
 
     #[test]
     fn win95_statistics_errors_match_the_original() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.stat_avg();
         assert_eq!(calc.display, DIVIDE_BY_ZERO);
 
@@ -1684,7 +1767,7 @@ mod locale_tests {
     #[test]
     fn win95_dat_makes_the_next_number_a_fresh_entry_in_both_modes() {
         for mode in [Mode::Standard, Mode::Scientific] {
-            let mut calc = Calculator::default();
+            let mut calc = test_calculator();
             calc.set_mode(mode);
 
             calc.digit('1');
@@ -1705,7 +1788,7 @@ mod locale_tests {
 
     #[test]
     fn every_statistics_command_arms_a_fresh_numeric_entry() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.digit('2');
         calc.stat_dat();
         calc.digit('4');
@@ -1725,7 +1808,7 @@ mod locale_tests {
 
     #[test]
     fn non_decimal_range_uses_large_and_small_messages_by_sign() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_value(4_294_967_296.0);
         calc.set_base(Base::Hex);
@@ -1747,7 +1830,7 @@ mod locale_tests {
 
     #[test]
     fn keyboard_double_star_is_exponentiation_in_both_modes() {
-        let mut standard = Calculator::default();
+        let mut standard = test_calculator();
         standard.digit('2');
         standard.keyboard_star();
         standard.keyboard_star();
@@ -1755,7 +1838,7 @@ mod locale_tests {
         standard.equals();
         assert!((standard.value().unwrap() - 8.0).abs() < 1.0e-12);
 
-        let mut scientific = Calculator::default();
+        let mut scientific = test_calculator();
         scientific.set_mode(Mode::Scientific);
         scientific.digit('2');
         scientific.keyboard_star();
@@ -1773,7 +1856,7 @@ mod locale_tests {
             INVALID_FUNCTION_INPUT
         );
 
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('8');
         calc.inv = true;
@@ -1787,7 +1870,7 @@ mod locale_tests {
 
     #[test]
     fn recalled_history_result_becomes_a_fresh_left_operand() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.angle = AngleMode::Radians;
         calc.memory = 12.0;
@@ -1810,7 +1893,7 @@ mod locale_tests {
 
     #[test]
     fn memory_add_uses_the_original_addition_overflow_guard() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.memory = 6.0e307;
         calc.set_value(6.0e307);
         calc.memory_add();
@@ -1819,7 +1902,7 @@ mod locale_tests {
 
     #[test]
     fn octal_arithmetic_uses_octal_operands_in_scientific_mode() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Oct);
         for digit in "777".chars() { calc.digit(digit); }
@@ -1834,7 +1917,7 @@ mod locale_tests {
 
     #[test]
     fn pasted_octal_expression_uses_the_selected_base() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Oct);
         calc.paste_expression("777+77");
@@ -1847,7 +1930,7 @@ mod locale_tests {
         // Use operands containing only decimal-looking digits so this catches
         // the old bug where Scientific mode parsed them as base 10 and only
         // converted the final result to hexadecimal.
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         for digit in "777".chars() { calc.digit(digit); }
@@ -1862,7 +1945,7 @@ mod locale_tests {
 
     #[test]
     fn hexadecimal_letter_digits_are_preserved_too() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.digit('F');
@@ -1876,7 +1959,7 @@ mod locale_tests {
 
     #[test]
     fn pasted_hexadecimal_expression_uses_the_selected_base() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.paste_expression("777+77");
@@ -1886,7 +1969,7 @@ mod locale_tests {
 
     #[test]
     fn binary_arithmetic_uses_binary_operands_in_scientific_mode() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Bin);
         for digit in "111".chars() { calc.digit(digit); }
@@ -1901,7 +1984,7 @@ mod locale_tests {
 
     #[test]
     fn pasted_binary_expression_uses_the_selected_base() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Bin);
         calc.paste_expression("111+11");
@@ -1911,7 +1994,7 @@ mod locale_tests {
 
     #[test]
     fn word_and_byte_are_low_bit_views_without_changing_the_value() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.set_value(0x12345 as f64);
@@ -1938,7 +2021,7 @@ mod locale_tests {
             (Base::Bin, "10000000000000000", "0", "10000000000000000"),
         ];
         for (base, input, word_display, dword_display) in cases {
-            let mut calc = Calculator::default();
+            let mut calc = test_calculator();
             calc.set_mode(Mode::Scientific);
             calc.set_base(base);
             calc.set_word_size(WordSize::Word);
@@ -1954,7 +2037,7 @@ mod locale_tests {
 
     #[test]
     fn byte_masks_are_base_correct() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.set_word_size(WordSize::Byte);
@@ -1977,7 +2060,7 @@ mod locale_tests {
             (Base::Bin, "1111111111111111", "10", "1111111111111110"),
         ];
         for (base, lhs, rhs, expected) in word_cases {
-            let mut calc = Calculator::default();
+            let mut calc = test_calculator();
             calc.set_mode(Mode::Scientific);
             calc.set_base(base);
             calc.set_word_size(WordSize::Word);
@@ -1995,7 +2078,7 @@ mod locale_tests {
             (Base::Bin, "11111111", "1"),
         ];
         for (base, lhs, rhs) in byte_cases {
-            let mut calc = Calculator::default();
+            let mut calc = test_calculator();
             calc.set_mode(Mode::Scientific);
             calc.set_base(base);
             calc.set_word_size(WordSize::Byte);
@@ -2010,7 +2093,7 @@ mod locale_tests {
 
     #[test]
     fn word_overflow_is_visual_only_but_dword_overflow_is_an_error() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.set_word_size(WordSize::Word);
@@ -2040,7 +2123,7 @@ mod locale_tests {
             (Base::Bin, "11111111"),
         ];
         for (base, expected) in cases {
-            let mut calc = Calculator::default();
+            let mut calc = test_calculator();
             calc.set_mode(Mode::Scientific);
             calc.set_base(base);
             calc.set_word_size(WordSize::Byte);
@@ -2053,7 +2136,7 @@ mod locale_tests {
 
     #[test]
     fn bitwise_operations_are_signed_32_bit_like_calc_exe() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         for ch in "80000000".chars() { calc.digit(ch); }
@@ -2075,7 +2158,7 @@ mod locale_tests {
 
     #[test]
     fn inverse_lsh_is_signed_right_shift_and_consumes_inv() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         for ch in "80000000".chars() { calc.digit(ch); }
@@ -2094,7 +2177,7 @@ mod locale_tests {
 
     #[test]
     fn non_decimal_results_are_floored_before_dword_validation_and_masking() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         calc.set_value(-1.1);
@@ -2118,7 +2201,7 @@ mod locale_tests {
 
     #[test]
     fn non_decimal_division_stores_the_integerized_result_not_a_hidden_fraction() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.digit('5');
@@ -2133,7 +2216,7 @@ mod locale_tests {
 
     #[test]
     fn backspace_edits_the_hidden_full_entry_not_the_masked_text() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.set_word_size(WordSize::Word);
@@ -2148,7 +2231,7 @@ mod locale_tests {
 
     #[test]
     fn radix_selection_commits_before_non_decimal_conversion_error() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_value(4_294_967_296.0);
         calc.set_base(Base::Hex);
@@ -2164,7 +2247,7 @@ mod locale_tests {
 
     #[test]
     fn standard_mode_forces_decimal_without_clearing_the_current_value() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.set_word_size(WordSize::Byte);
@@ -2187,7 +2270,7 @@ mod locale_tests {
 
     #[test]
     fn standard_repeated_equals_reuses_the_last_operator_and_rhs() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.digit('2');
         calc.binary(BinaryOp::Add);
         calc.digit('3');
@@ -2208,7 +2291,7 @@ mod locale_tests {
 
     #[test]
     fn calculator_error_state_is_locked_until_c_or_ce() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.memory = 7.0;
         calc.memory_set = true;
         calc.digit('1');
@@ -2236,7 +2319,7 @@ mod locale_tests {
 
     #[test]
     fn standard_mode_rejects_non_decimal_base_changes() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         assert_eq!(calc.mode, Mode::Standard);
         assert_eq!(calc.base, Base::Dec);
         calc.set_base(Base::Hex);
@@ -2249,7 +2332,7 @@ mod locale_tests {
 
     #[test]
     fn scientific_consecutive_binary_operator_replaces_the_pending_operator() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('2');
         calc.binary(BinaryOp::Add);
@@ -2272,7 +2355,7 @@ mod locale_tests {
 
     #[test]
     fn decimal_direct_entry_keeps_the_modern_no_legacy_mantissa_cap_behavior() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         let digits = "1234567890123456789012345678901234567890";
         for ch in digits.chars() {
             assert!(calc.can_accept_digit(ch));
@@ -2289,7 +2372,7 @@ mod locale_tests {
 
     #[test]
     fn open_parentheses_are_intentionally_unlimited_but_unmatched_close_is_rejected() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         for _ in 0..100 { calc.open_paren(); }
         assert_eq!(calc.paren_depth(), 100);
@@ -2303,7 +2386,7 @@ mod locale_tests {
 
     #[test]
     fn radix_digit_and_decimal_point_acceptance_matches_the_selected_base() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         calc.set_base(Base::Hex);
@@ -2331,7 +2414,7 @@ mod locale_tests {
 
     #[test]
     fn pi_is_decimal_only_and_inverse_pi_is_two_pi() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         assert!(!calc.can_use_pi());
@@ -2348,7 +2431,7 @@ mod locale_tests {
 
     #[test]
     fn exp_is_exponent_entry_not_e_to_the_x() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         // CALC.EXE has a special clear-state path with an implicit mantissa 1.
@@ -2383,7 +2466,7 @@ mod locale_tests {
 
     #[test]
     fn exp_positive_exponent_is_limited_to_289() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('1');
         assert!(calc.exponent_entry());
@@ -2418,7 +2501,7 @@ mod locale_tests {
 
     #[test]
     fn memory_commands_end_direct_entry_without_breaking_scientific_operands() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.digit('1');
         calc.digit('2');
         calc.memory_store();
@@ -2464,7 +2547,7 @@ mod locale_tests {
 
     #[test]
     fn inv_and_hyp_are_one_shot_only_for_functions_that_consume_them() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.angle = AngleMode::Radians;
 
@@ -2495,7 +2578,7 @@ mod locale_tests {
 
     #[test]
     fn int_and_inverse_square_cube_match_win95_without_legacy_limits() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         calc.set_value(-1.5);
@@ -2535,7 +2618,7 @@ mod locale_tests {
 
     #[test]
     fn standard_percent_uses_the_saved_left_operand_for_multiply_and_divide() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.digit('2');
         calc.digit('0');
         calc.digit('0');
@@ -2562,7 +2645,7 @@ mod locale_tests {
 
     #[test]
     fn closing_a_scientific_parenthesis_materializes_the_group_result_for_unary_ops() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.open_paren();
         calc.digit('2');
@@ -2579,7 +2662,7 @@ mod locale_tests {
 
     #[test]
     fn parenthesis_frames_preserve_outer_and_nested_scientific_context() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         // 2 * (3 + 4): closing only the group must show 7 while retaining 2*.
@@ -2620,7 +2703,7 @@ mod locale_tests {
 
     #[test]
     fn scientific_repeated_equals_reuses_the_last_operator_and_rhs() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('2');
         calc.binary(BinaryOp::Add);
@@ -2636,7 +2719,7 @@ mod locale_tests {
 
     #[test]
     fn dms_uses_only_the_recovered_second_split_carry_rule() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
 
         // Type the high-precision operand directly so the intentionally modern
@@ -2670,7 +2753,7 @@ mod locale_tests {
 
     #[test]
     fn sign_before_a_new_operand_preserves_invisible_negative_zero_state() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.digit('2');
         calc.binary(BinaryOp::Add);
         calc.sign();
@@ -2697,7 +2780,7 @@ mod locale_tests {
 
     #[test]
     fn sign_before_non_decimal_digits_uses_the_same_hidden_entry_sign() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.set_base(Base::Hex);
         calc.digit('2');
@@ -2711,7 +2794,7 @@ mod locale_tests {
 
     #[test]
     fn scientific_equals_supplies_a_missing_rhs_and_then_repeats_it() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('2');
         calc.binary(BinaryOp::Add);
@@ -2731,7 +2814,7 @@ mod locale_tests {
 
     #[test]
     fn scientific_operands_keep_the_radix_they_were_entered_under() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.digit('1');
         calc.digit('0');
@@ -2756,7 +2839,7 @@ mod locale_tests {
 
     #[test]
     fn backspace_is_only_accepted_during_an_editable_entry() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         assert!(!calc.can_backspace());
         calc.digit('1');
         assert!(calc.can_backspace());
@@ -2770,7 +2853,7 @@ mod locale_tests {
 
     #[test]
     fn clear_and_clear_entry_reset_scientific_modifiers_with_classic_fe_distinction() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.inv = true;
         calc.hyp = true;
@@ -2792,7 +2875,7 @@ mod locale_tests {
 
     #[test]
     fn direct_trig_commands_snap_win95_canonical_zeroes() {
-        let mut calc = Calculator::default();
+        let mut calc = test_calculator();
         calc.set_mode(Mode::Scientific);
         calc.angle = AngleMode::Degrees;
 
@@ -2809,4 +2892,44 @@ mod locale_tests {
         assert_eq!(calc.value().unwrap(), 0.0);
     }
 
+}
+
+#[cfg(test)]
+mod financial_tests {
+    use super::*;
+    #[test] fn rpn_actions_locales_mode_and_undo() {
+        for sep in ['.',','] {let mut c=Calculator::default();c.set_decimal_separator(sep);c.set_mode(Mode::Financial);c.hp_action(crate::shortcuts::Action::Digit('2'));c.hp_action(crate::shortcuts::Action::Eq);c.hp_action(crate::shortcuts::Action::Digit('3'));let before=c.clone();c.hp_action(crate::shortcuts::Action::Bin(BinaryOp::Add));assert_eq!(c.value().unwrap(),5.);let mut h=crate::history::History::default();h.record(before.clone());assert_eq!(h.undo(c.clone()).unwrap(),before);c.set_mode(Mode::Standard);c.set_mode(Mode::Financial);assert_eq!(c.value().unwrap(),5.);assert!(c.display.contains(sep));}
+    }
+}
+
+#[cfg(test)]
+mod paste_rejection_tests {
+    use super::*;
+    #[test]
+    fn invalid_paste_preserves_complete_state_in_all_modes() {
+        for mode in [Mode::Standard,Mode::Scientific,Mode::Financial] {
+            for separator in ['.',','] {
+                let mut calc=Calculator::default(); calc.set_mode(mode); calc.set_decimal_separator(separator);
+                if mode==Mode::Financial {calc.hp_action(crate::shortcuts::Action::Digit('2'));calc.hp_action(crate::shortcuts::Action::Eq);calc.hp_action(crate::shortcuts::Action::Digit('3'));}else{calc.digit('2'); calc.binary(BinaryOp::Add); calc.digit('3'); calc.memory_store();}
+                calc.finance.values=[12.0,0.5,1000.0,-100.0,0.0];
+                let before=calc.clone();
+                for invalid in ["ordinary clipboard text", "2 +", "(", "1/0", "sqrt(-1)", "1e999", "", "  "] {
+                    assert!(!calc.paste_expression(invalid), "accepted {invalid:?}");
+                    assert_eq!(calc,before, "changed state for {invalid:?}");
+                }
+                if mode==Mode::Financial {calc.hp_action(crate::shortcuts::Action::Bin(BinaryOp::Add));}else{calc.equals();} assert_eq!(calc.value().unwrap(),5.0);
+            }
+        }
+    }
+    #[test]
+    fn valid_pastes_still_evaluate_and_existing_errors_are_preserved() {
+        let mut calc=Calculator::default(); calc.set_decimal_separator(',');
+        assert!(calc.paste_expression("1,5 + 2")); assert_eq!(calc.value().unwrap(),3.5);
+        calc.set_mode(Mode::Scientific); calc.set_base(Base::Hex);
+        assert!(calc.paste_expression("A+F")); assert_eq!(calc.value().unwrap(),25.0);
+        calc.set_base(Base::Dec);
+        // Test a real pre-existing calculation error independently of parsing.
+        calc.fail("existing error"); let before=calc.clone();
+        assert!(!calc.paste_expression("42")); assert_eq!(calc,before);
+    }
 }

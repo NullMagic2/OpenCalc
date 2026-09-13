@@ -1,0 +1,43 @@
+:Title Οικονομική λειτουργία
+:Base CALC_EL.HLP
+
+1 Οικονομική λειτουργία
+2 Οικονομική λειτουργία=financial_mode
+2 0=hp_0
+2 1=hp_1
+2 2=hp_2
+2 3=hp_3
+2 4=hp_4
+2 5=hp_5
+2 6=hp_6
+2 7=hp_7
+2 8=hp_8
+2 9=hp_9
+2 N=hp_n
+2 I=hp_i
+2 PV=hp_pv
+2 PMT=hp_pmt
+2 FV=hp_fv
+2 CHS=hp_chs
+2 DIV=hp_div
+2 POW=hp_pow
+2 RECIP=hp_recip
+2 TOTAL=hp_total
+2 CHANGE=hp_change
+2 PERCENT=hp_percent
+2 EEX=hp_eex
+2 MUL=hp_mul
+2 RUN=hp_run
+2 STEP=hp_step
+2 ROLL=hp_roll
+2 SWAP=hp_swap
+2 CE=hp_clx
+2 ENTER=hp_enter
+2 SUB=hp_sub
+2 F=hp_f
+2 G=hp_g
+2 STO=hp_sto
+2 RCL=hp_rcl
+2 DOT=hp_dot
+2 SIGMA=hp_sigma
+2 ADD=hp_add

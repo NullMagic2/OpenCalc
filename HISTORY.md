@@ -1,3 +1,74 @@
+## OpenCalc v1.1.10 buildfix171
+
+- Restore the original Financial key layout and replace the removed ON position with an empty sunken field. Refresh all four manuals with the current keypad pictures.
+
+## OpenCalc v1.1.10 buildfix170
+
+- Remove Financial ON and evenly arrange f, g, STO and RCL across the bottom-left group. Preserve saved programs and reopen old powered-off sessions ready to use. Refresh the four illustrated HLP manuals.
+
+## OpenCalc v1.1.10 buildfix169
+
+- Incorporate the supplied README and package the current calculator with the illustrated financial HLP manuals in English, Portuguese (Brazil), Spanish and Greek.
+
+## OpenCalc v1.1.10 buildfix168
+
+- Limit shortcut refreshes to changed controls in all three modes. Avoid repeated Financial color invalidation, Linux menu reconstruction, hidden-display updates and same-mode undo/redo layout resets. Preserve unchanged statistics rows and selection.
+
+## OpenCalc v1.1.10 buildfix167
+
+- Fix Financial shortcut filtering, restore Windows feedback on the visible Financial keys, and include its background in focus recovery. Add real keyboard regression coverage for Financial mode.
+
+## OpenCalc v1.1.10 buildfix166
+
+- Restore Financial Backspace and rename CLx to CE. Fix Windows classic colors after native button updates. Restrict the date-format status to the g layer. Update all four HLP manuals with current keypad pictures and reference tables.
+
+## OpenCalc v1.1.10 buildfix165
+
+- Compact and group the Financial keypad. Replace floating legends with dynamic f/g key labels, add distinct classic colors, and use readable translated statistical labels. Update the financial guide and HLP manuals in all four languages.
+
+## OpenCalc v1.1.10 buildfix164
+
+- Replace the Financial keypad with an HP 12C-style RPN calculator, retaining the classic OpenCalc design. Add shifted financial, date, statistical and programming functions, persistent registers/programs, four-language key help, and financial chapters in the HLP manuals.
+
+## OpenCalc v1.1.10 buildfix163
+
+- Recenter the main window horizontally after component visibility changes, keeping its vertical position on Windows and Linux X11.
+
+## OpenCalc v1.1.10 buildfix162
+
+- Keep the selected language flag visible beside its radio marker by clearing the Windows shared checkmark/bitmap menu style. Added this style to the existing regression.
+
+## OpenCalc v1.1.10 buildfix161
+
+- Unified the Decimal separator and Language menus across Windows and Linux, using the Windows submenu grouping and common option order.
+- Aligned Linux menu labels, submenu arrows, flags, and selection markers; added keyboard submenu navigation and kept calculator shortcuts out of open menus.
+- Verified translated submenu choices and persisted preferences in the Linux GUI regression. See BUILD161-VALIDATION.md.
+
+## OpenCalc v1.1.10 buildfix160
+
+- Bound graph drawing to the current canvas on resize; added rendering regression coverage.
+- Show all four compact Windows language flags independently of selection.
+
+- Fixed Windows financial panel/button placement at high DPI, preventing overlap with the ordinary keypad and clipped columns.
+
+- Replaced Reset view with translated Clear graph; clears the plot and Function field, resets view and returns calculator focus.
+
+- Fixed unwanted Windows dialog beeps following handled calculator shortcuts after Function-field click-away.
+- Invalid paste now beeps, preserves the calculation and redo history, and adds no error entry to the history panel on Windows and Linux.
+- Added native character-routing and invalid-paste regression coverage. See BUILD160-VALIDATION.md.
+
+## OpenCalc v1.1.10 buildfix159
+
+- Fixed Function-field click-away focus on Windows and Linux so calculator shortcuts resume after clicks on graph controls, labels, and other calculator areas. Native editing and display selection are preserved.
+- Added Financial mode with Periods (N), Interest % (I%), Present value (PV), Payment (PMT), Future value (FV), Calculate, Recall, payment timing, and Clear finance.
+- Removed the financial instruction/register-summary block and the separate help button. Right-click each financial button and select “What's This?” for its explanation.
+- Added Greek and completed financial labels, errors, and context help in English, Portuguese (Brazil), Spanish, and Greek. Added country flag images to language choices. Language and mode persist in OpenCalc.cfg.
+- Localized shortcut descriptions, preset messages, Back, and statistics controls. Added Greek context help for existing calculator controls.
+- Fixed two exponent-entry regressions found by the suite: mode switching preserves fresh entry, and equals commits standalone exponent entry.
+- Added financial math/workflow, localization, settings, native Windows focus, and Linux GUI regression coverage.
+
+Validation: see BUILD159-VALIDATION.md for the checks performed on this revision.
+
 ## OpenCalc v1.1.10 buildfix158
 
 Changes

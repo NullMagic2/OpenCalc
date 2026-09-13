@@ -2,50 +2,91 @@
 :Base CALC_PT-BR.HLP
 1 Primeiros passos
 2 Ajuda OpenCalc=welcome
-2 Início rápido=quick_start
-2 Visão geral da interface=interface_overview
-3 Modo Padrão=standard_mode
-3 Modo Científico=scientific_mode
+2 InÃ­cio rÃ¡pido=quick_start
+2 VisÃ£o geral da interface=interface_overview
+3 Modo PadrÃ£o=standard_mode
+3 Modo CientÃ­fico=scientific_mode
 3 Visor e indicadores de estado=display_status
-1 Cálculos padrão
-2 Digitar números=entering_numbers
+1 CÃ¡lculos padrÃ£o
+2 Digitar nÃºmeros=entering_numbers
 2 Back, CE, C e +/-=editing_entry
-2 Operadores aritméticos e avaliação=arithmetic
+2 Operadores aritmÃ©ticos e avaliaÃ§Ã£o=arithmetic
 2 Porcentagem=percent
-2 Raiz quadrada e recíproco=sqrt_recip
-2 Memória=memory
-1 Cálculos científicos
+2 Raiz quadrada e recÃ­proco=sqrt_recip
+2 MemÃ³ria=memory
+1 CÃ¡lculos cientÃ­ficos
 2 Hex, Dec, Oct e Bin=bases
-2 Ângulos e trigonometria=angles_trig
+2 Ã‚ngulos e trigonometria=angles_trig
 2 Inv e Hyp=inv_hyp
-2 Potências, raízes, fatoriais e logaritmos=powers_logs
+2 PotÃªncias, raÃ­zes, fatoriais e logaritmos=powers_logs
 2 dms, F-E, Exp e PI=dms_fe_exp_pi
-2 Operações inteiras e bit a bit=integer_logic
-2 Parênteses e precedência=parentheses
-1 Estatística
-2 Visão geral estatística=statistics_overview
-2 Caixa de Estatística=statistics_box
-1 Histórico e edição
-2 Painel de Histórico=history_pane
-2 Recuperar e limpar Histórico=history_recall
+2 OperaÃ§Ãµes inteiras e bit a bit=integer_logic
+2 ParÃªnteses e precedÃªncia=parentheses
+1 EstatÃ­stica
+2 VisÃ£o geral estatÃ­stica=statistics_overview
+2 Caixa de EstatÃ­stica=statistics_box
+1 HistÃ³rico e ediÃ§Ã£o
+2 Painel de HistÃ³rico=history_pane
+2 Recuperar e limpar HistÃ³rico=history_recall
 2 Desfazer e Refazer=undo_redo
 2 Copiar e Colar=clipboard
-1 Copiar e colar expressões
+1 Copiar e colar expressÃµes
 2 Sintaxe ao colar=paste_syntax
-2 Funções e constantes=paste_functions
-2 Números, locais e bases=paste_numbers
-2 Exemplos de colagem e gráfico=paste_examples
-1 Preferências e Ajuda
+2 FunÃ§Ãµes e constantes=paste_functions
+2 NÃºmeros, locais e bases=paste_numbers
+2 Exemplos de colagem e grÃ¡fico=paste_examples
+1 PreferÃªncias e Ajuda
 2 Idioma da interface=language
 2 Separador decimal=decimal_separator
-2 Arquivo de configuração=settings_file
+2 Arquivo de configuraÃ§Ã£o=settings_file
 2 Atalhos de teclado=keyboard
-2 Ajuda O que é isto?=context_help
+2 Ajuda O que Ã© isto?=context_help
 2 Ajuda localizada e visualizador HLP=help_files
-1 Erros e referência
+1 Erros e referÃªncia
 2 Mensagens de erro da Calculadora=errors
-2 Solução de problemas=troubleshooting
-2 Referência dos botões Padrão=standard_buttons
-2 Referência dos botões Científicos=scientific_buttons
-2 O que persiste e o que não persiste=state_lifetimes
+2 SoluÃ§Ã£o de problemas=troubleshooting
+2 ReferÃªncia dos botÃµes PadrÃ£o=standard_buttons
+2 ReferÃªncia dos botÃµes CientÃ­ficos=scientific_buttons
+2 O que persiste e o que nÃ£o persiste=state_lifetimes
 2 Notas importantes de comportamento=behavior_notes
+
+1 Modo financeiro
+2 Modo financeiro=financial_mode
+2 0=hp_0
+2 1=hp_1
+2 2=hp_2
+2 3=hp_3
+2 4=hp_4
+2 5=hp_5
+2 6=hp_6
+2 7=hp_7
+2 8=hp_8
+2 9=hp_9
+2 N=hp_n
+2 I=hp_i
+2 PV=hp_pv
+2 PMT=hp_pmt
+2 FV=hp_fv
+2 CHS=hp_chs
+2 DIV=hp_div
+2 POW=hp_pow
+2 RECIP=hp_recip
+2 TOTAL=hp_total
+2 CHANGE=hp_change
+2 PERCENT=hp_percent
+2 EEX=hp_eex
+2 MUL=hp_mul
+2 RUN=hp_run
+2 STEP=hp_step
+2 ROLL=hp_roll
+2 SWAP=hp_swap
+2 CE=hp_clx
+2 ENTER=hp_enter
+2 SUB=hp_sub
+2 F=hp_f
+2 G=hp_g
+2 STO=hp_sto
+2 RCL=hp_rcl
+2 DOT=hp_dot
+2 SIGMA=hp_sigma
+2 ADD=hp_add
